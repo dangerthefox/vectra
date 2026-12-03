@@ -690,6 +690,7 @@ class MainWindow(QMainWindow):
             self._pose_model_loaded = False
             self._refresh_inspector()
             self.live_pose_button.setText("Start Real Tracking")
+            self.pose_engine_combo.setEnabled(True)
             self.session_label.setText("●  IDLE")
 
     def _toggle_recording(self, recording: bool) -> None:
