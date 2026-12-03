@@ -369,8 +369,12 @@ class MainWindow(QMainWindow):
         try:
             profile=load_profile(selected)
             engine=MultiCameraPoseEngine(profile, estimator=PoseEstimator(model=self._selected_pose_model))
-        except (OSError,ValueError,KeyError,RuntimeError) as error:
-            QMessageBox.warning(self,"Calibration could not be loaded",str(error))
+        except (OSError,ValueError,KeyError,RuntimeError,TypeError) as error:
+            QMessageBox.warning(
+                self,
+                "Calibration could not be loaded",
+                f"{error}\\n\\nSelect the completed studio_multicamera.json created by the extrinsics wizard. Do not select the .template.json file or an individual camera intrinsics JSON.",
+            )
             return
         available={}
         for key in self._camera_cards:
@@ -1050,12 +1054,16 @@ class MainWindow(QMainWindow):
             toggle.setText("Start Preview")
 
     def closeEvent(self, event) -> None:
+        # Stop inference before its camera-frame producers, then wait for every
+        # QThread to finish before Qt destroys the owning window.
+        if self._pose_worker is not None:
+            worker = self._pose_worker
+            worker.stop()
+            worker.wait()
+            self._pose_worker = None
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self._playback_timer.stop()
-        if self._pose_worker is not None:
-            self._pose_worker.stop()
-            self._pose_worker=None
         for window in tuple(self._camera_popouts.values()):
             window.close()
         self._camera_popouts.clear()
