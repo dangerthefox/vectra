@@ -17,7 +17,8 @@ from vectra.cameras.preview import CameraPreviewWorker
 class CalibrationWizardDialog(QDialog):
     """Capture ChArUco board views from one live camera and save intrinsics."""
     def __init__(self, source: int | str, camera_name: str, output_dir: Path,
-                 parent=None, sha256_fingerprint: str | None = None):
+                 parent=None, sha256_fingerprint: str | None = None,
+                 preview_worker: CameraPreviewWorker | None = None):
         super().__init__(parent)
         self.source=source
         self.camera_name=camera_name
@@ -50,12 +51,16 @@ class CalibrationWizardDialog(QDialog):
         close_button.clicked.connect(self.accept)
         actions.addWidget(close_button)
         layout.addLayout(actions)
-        self.worker=CameraPreviewWorker(source,self,sha256_fingerprint=sha256_fingerprint)
+        self._owns_worker = preview_worker is None
+        self.worker = preview_worker or CameraPreviewWorker(
+            source, self, sha256_fingerprint=sha256_fingerprint
+        )
         self.worker.frame_ready.connect(self.show_frame)
         self.worker.raw_frame_ready.connect(self.store_frame)
         self.worker.error_occurred.connect(self.show_error)
         self.worker.connection_changed.connect(self.status.setText)
-        self.worker.start()
+        if self._owns_worker:
+            self.worker.start()
 
     def store_frame(self, frame) -> None:
         self._last_frame=frame
@@ -133,5 +138,16 @@ class CalibrationWizardDialog(QDialog):
         self.status.setText(f"Calibration saved · reprojection error {profile.reprojection_error:.3f} px")
 
     def closeEvent(self,event) -> None:
-        self.worker.stop()
+        for signal, slot in (
+            (self.worker.frame_ready, self.show_frame),
+            (self.worker.raw_frame_ready, self.store_frame),
+            (self.worker.error_occurred, self.show_error),
+            (self.worker.connection_changed, self.status.setText),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        if self._owns_worker:
+            self.worker.stop()
         super().closeEvent(event)
