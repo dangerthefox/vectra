@@ -29,6 +29,18 @@ Launch the studio:
 
 On startup, Vectra displays its branded 10-second splash screen. The first launch then opens Configure Vectra so you can choose recordings, exports, calibration and model folders. These paths are saved in the per-user settings file and can be changed later from Project Explorer → Configure Storage Paths.
 
+## Automatic pose-model downloads
+
+Vectra downloads the selected engine's model assets on first tracking startup and caches them under the configured Vectra model folder (or the provider's documented cache). Existing valid files are reused; Vectra writes downloads atomically and verifies published checksums where available.
+
+- **OpenPose BODY_25:** downloads the official CMU BODY_25 Caffe weights into `<OPENPOSE_MODEL_FOLDER>/pose/body_25/`. This is only the model file: OpenPose's native C++ runtime and Python bindings must still be built separately with `BUILD_PYTHON=ON` for the exact Python interpreter used by Vectra.
+- **MediaPipe Pose:** downloads Google's official `pose_landmarker_full.task` asset automatically.
+- **RTMPose:** MMPose's inferencer resolves the configured RTMPose COCO model and downloads its config/checkpoint into the MMPose model cache. A compatible PyTorch/MMCV/MMPose installation is still required.
+- **Ultralytics YOLO Pose:** downloads the official `yolo11n-pose.pt` weights into Vectra's model folder.
+- **YOLO Pose ONNX / DirectML:** downloads the same official YOLO pose weights, exports a fixed 640px ONNX model automatically, and caches both files in Vectra's model folder. Install `python -m pip install -e ".[directml]"` first.
+
+Downloads require an internet connection the first time. If a download is blocked by a proxy/firewall, Vectra reports the source URL and destination path. Custom model paths remain user-managed and are not silently replaced by default models.
+
 ## Switchable pose engines
 
 Vectra exposes five selectable pose engines in the Inspector. Select the engine before starting tracking; the selection is saved between launches. All adapters return COCO-17 pixel keypoints so Vectra can keep the same calibrated multi-camera triangulation, skeleton mapping and VR output path.
