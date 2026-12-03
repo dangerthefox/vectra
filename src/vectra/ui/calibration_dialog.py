@@ -5,9 +5,10 @@ import re
 
 import cv2
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QProgressBar, QVBoxLayout
 )
 
 from vectra.calibration.charuco import CharucoBoardConfig, CharucoCalibrationSession
@@ -25,6 +26,8 @@ class CalibrationWizardDialog(QDialog):
         self.output_dir=Path(output_dir)
         self.session=CharucoCalibrationSession(CharucoBoardConfig())
         self._last_frame=None
+        self._detector = cv2.aruco.ArucoDetector(self.session.dictionary)
+        self._last_corner_count = 0
         self.setWindowTitle(f"Vectra · Calibrate {camera_name}")
         self.resize(900,650)
         layout=QVBoxLayout(self)
@@ -33,13 +36,32 @@ class CalibrationWizardDialog(QDialog):
         self.preview.setMinimumSize(640,360)
         self.preview.setStyleSheet("background:#090b0e;color:#aab2c0;")
         layout.addWidget(self.preview,1)
-        self.status=QLabel("Show the full ChArUco board and capture at least 5 different views.")
+        self.connection_status=QLabel("Connecting to camera…")
+        self.connection_status.setStyleSheet("color:#9aa7b8;font-weight:600;")
+        layout.addWidget(self.connection_status)
+        self.status=QLabel("Place the entire board in view. Capture it from several positions and angles.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.detection_status=QLabel("Board detection: waiting for frames")
+        self.detection_status.setStyleSheet("color:#aab2c0;")
+        layout.addWidget(self.detection_status)
+        self.progress=QProgressBar()
+        self.progress.setRange(0,5)
+        self.progress.setValue(0)
+        self.progress.setFormat("Calibration views: %v / 5 minimum")
+        layout.addWidget(self.progress)
+        self.sample_details=QLabel("No views captured · Minimum 5 views · Keep the camera resolution unchanged")
+        self.sample_details.setWordWrap(True)
+        self.sample_details.setStyleSheet("color:#8793a3;")
+        layout.addWidget(self.sample_details)
         actions=QHBoxLayout()
         self.capture_button=QPushButton("Capture Board View")
         self.capture_button.clicked.connect(self.capture_sample)
         actions.addWidget(self.capture_button)
+        self.clear_button=QPushButton("Clear Captures")
+        self.clear_button.setEnabled(False)
+        self.clear_button.clicked.connect(self.clear_samples)
+        actions.addWidget(self.clear_button)
         board_button=QPushButton("Save Printable Board PNG")
         board_button.clicked.connect(self.save_board)
         actions.addWidget(board_button)
@@ -58,12 +80,59 @@ class CalibrationWizardDialog(QDialog):
         self.worker.frame_ready.connect(self.show_frame)
         self.worker.raw_frame_ready.connect(self.store_frame)
         self.worker.error_occurred.connect(self.show_error)
-        self.worker.connection_changed.connect(self.status.setText)
+        self.worker.connection_changed.connect(self.connection_status.setText)
         if self._owns_worker:
             self.worker.start()
 
     def store_frame(self, frame) -> None:
         self._last_frame=frame
+        if frame is None or frame.size == 0:
+            return
+        overlay=frame.copy()
+        try:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+            marker_corners, marker_ids, _rejected = self._detector.detectMarkers(gray)
+            corner_count = 0
+            charuco_corners = None
+            charuco_ids = None
+            if marker_ids is not None and len(marker_ids):
+                cv2.aruco.drawDetectedMarkers(overlay, marker_corners, marker_ids)
+                count, charuco_corners, charuco_ids = cv2.aruco.interpolateCornersCharuco(
+                    marker_corners, marker_ids, gray, self.session.board
+                )
+                corner_count = int(count or 0)
+                if charuco_corners is not None and charuco_ids is not None:
+                    cv2.aruco.drawDetectedCornersCharuco(
+                        overlay, charuco_corners, charuco_ids
+                    )
+            self._last_corner_count = corner_count
+            height, width = overlay.shape[:2]
+            self.detection_status.setText(
+                f"Board detection: {corner_count} ChArUco corners · "
+                f"{len(marker_ids) if marker_ids is not None else 0} ArUco markers · "
+                f"{width} × {height}"
+            )
+            if corner_count >= self.session.minimum_corners:
+                self.capture_button.setEnabled(True)
+            else:
+                self.capture_button.setEnabled(False)
+            if overlay.ndim == 2:
+                overlay = cv2.cvtColor(overlay, cv2.COLOR_GRAY2RGB)
+                image = QImage(
+                    overlay.data, width, height, overlay.strides[0],
+                    QImage.Format.Format_RGB888
+                ).copy()
+            else:
+                image = QImage(
+                    overlay.data, width, height, overlay.strides[0],
+                    QImage.Format.Format_BGR888
+                ).copy()
+            self.preview.setPixmap(QPixmap.fromImage(image).scaled(
+                self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            ))
+        except cv2.error as error:
+            self.detection_status.setText(f"Board detection error: {error}")
 
     def show_frame(self, image) -> None:
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(
@@ -72,11 +141,45 @@ class CalibrationWizardDialog(QDialog):
         ))
 
     def show_error(self, message: str) -> None:
-        self.status.setText(message)
+        self.connection_status.setText(message)
+
+    def _refresh_sample_progress(self) -> None:
+        count=self.session.sample_count
+        self.progress.setValue(min(count,5))
+        self.progress.setFormat(
+            f"Calibration views: {count} / 5 minimum"
+            if count < 5 else f"Calibration views: {count} · ready to solve"
+        )
+        self.sample_details.setText(
+            f"{count} accepted views · Latest detection: {self._last_corner_count} corners · "
+            "Move the board between captures to cover different positions and angles."
+        )
+        self.solve_button.setEnabled(count >= 5)
+        self.clear_button.setEnabled(count > 0)
+
+    def clear_samples(self) -> None:
+        if not self.session.sample_count:
+            return
+        answer=QMessageBox.question(
+            self, "Clear calibration views",
+            "Discard all captured board views?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.session.clear()
+            self._refresh_sample_progress()
+            self.status.setText("Captures cleared. Reposition the board and capture new views.")
 
     def capture_sample(self) -> None:
         if self._last_frame is None:
             self.status.setText("Waiting for a camera frame.")
+            return
+        if self._last_corner_count < self.session.minimum_corners:
+            self.status.setText(
+                f"Only {self._last_corner_count} corners detected. "
+                f"At least {self.session.minimum_corners} are needed for a useful view."
+            )
             return
         try:
             count=self.session.add_frame(self._last_frame)
@@ -84,13 +187,13 @@ class CalibrationWizardDialog(QDialog):
             QMessageBox.warning(self,"Calibration sample rejected",str(error))
             return
         if count:
+            self._refresh_sample_progress()
             self.status.setText(
-                f"Captured {count} ChArUco corners · {self.session.sample_count} valid views. "
-                "Move the board to a different angle or position before capturing again."
+                f"View captured with {count} ChArUco corners. "
+                "Change the board position or angle before the next capture."
             )
-            self.solve_button.setEnabled(self.session.sample_count>=5)
         else:
-            self.status.setText("Board not detected clearly enough. Show more of the board and try again.")
+            self.status.setText("This view was not accepted. Show more of the board and try again.")
 
     def save_board(self) -> None:
         selected, _ = QFileDialog.getSaveFileName(
@@ -142,7 +245,7 @@ class CalibrationWizardDialog(QDialog):
             (self.worker.frame_ready, self.show_frame),
             (self.worker.raw_frame_ready, self.store_frame),
             (self.worker.error_occurred, self.show_error),
-            (self.worker.connection_changed, self.status.setText),
+            (self.worker.connection_changed, self.connection_status.setText),
         ):
             try:
                 signal.disconnect(slot)
