@@ -17,7 +17,7 @@ from vectra.cameras.preview import CameraPreviewWorker
 
 
 class CalibrationWizardDialog(QDialog):
-    """Capture ArUco board views from one live camera and save intrinsics."""
+    """Capture views of one ArUco marker from a live camera and save intrinsics."""
     def __init__(self, source: int | str, camera_name: str, output_dir: Path,
                  parent=None, sha256_fingerprint: str | None = None,
                  preview_worker: CameraPreviewWorker | None = None):
@@ -136,7 +136,7 @@ class CalibrationWizardDialog(QDialog):
 
     def _refresh_sample_progress(self) -> None:
         count=self.session.sample_count
-        self.progress.setValue(min(count,5))
+        self.progress.setValue(min(count,self.session.minimum_views))
         self.progress.setFormat(
             f"Calibration views: {count} / {self.session.minimum_views} minimum"
             if count < self.session.minimum_views else f"Calibration views: {count} · ready to solve"
@@ -153,7 +153,7 @@ class CalibrationWizardDialog(QDialog):
             return
         answer=QMessageBox.question(
             self, "Clear calibration views",
-            "Discard all captured board views?",
+            "Discard all captured marker views?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -199,7 +199,7 @@ class CalibrationWizardDialog(QDialog):
             destination.parent.mkdir(parents=True, exist_ok=True)
             self.session.config.save_image(destination)
         except OSError as error:
-            QMessageBox.critical(self,"Could not save board",str(error))
+            QMessageBox.critical(self,"Could not save marker",str(error))
             return
         self.status.setText(f"Printable marker saved: {destination}. Print the black marker square exactly 20 cm wide.")
 
