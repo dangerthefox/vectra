@@ -529,8 +529,8 @@ class MainWindow(QMainWindow):
             # Feed the inference mailbox directly from the capture thread.
             # submit_frame is lock-protected and does no image processing; queuing
             # every 30 FPS frame through the GUI thread can otherwise build latency.
-            preview_worker.raw_frame_ready.connect(
-                lambda frame,cid=camera_id,target=worker: target.submit_frame(cid,frame),
+            preview_worker.frame_packet_ready.connect(
+                lambda packet,target=worker: target.submit_packet(packet),
                 Qt.ConnectionType.DirectConnection,
             )
             sources.append(source)
