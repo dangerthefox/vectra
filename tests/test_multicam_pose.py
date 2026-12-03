@@ -51,6 +51,7 @@ def test_multicam_engine_reconstructs_world_pose():
     assert np.allclose(result["joints_3d"]["nose"], [0.2, 0.1, 3.0], atol=1e-5)
     assert np.allclose(result["fbt"]["hip"], [0.2, -0.1, 3.0], atol=1e-5)
     assert result["selected_people"] == {"front": 4, "side": 4}
+    assert len(result["camera_keypoints"]["front"]) == 17
 
 
 class MultiPersonEstimator:
@@ -111,3 +112,5 @@ def test_non_finite_keypoint_is_ignored_without_crashing_frame_pair():
     })
     assert "nose" not in result["joints_3d"]
     assert result["joint_diagnostics"]["nose"]["reason"] == "insufficient_confident_views"
+    assert result["camera_keypoints"]["front"][0][0] == 0.0
+    assert result["camera_keypoints"]["front"][0][2] == 0.0
