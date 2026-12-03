@@ -202,6 +202,7 @@ class CameraPreviewWorker(QThread):
         raise RuntimeError("MJPEG response did not provide a multipart boundary.")
 
     def _emit_frame(self, frame) -> None:
+        self.raw_frame_ready.emit(frame.copy())
         timestamp_ns = monotonic_ns()
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         height, width, channels = rgb.shape
