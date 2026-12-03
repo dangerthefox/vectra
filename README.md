@@ -34,13 +34,13 @@ Install optional YOLO pose inference when ready:
 ## Current workspace
 
 - Project explorer and workspace navigation
-- Connected-camera workspace with device discovery
+- Connected-camera workspace with local device discovery and threaded live previews
 - Central 3D viewport foundation
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
 - Structured logging and initial automated tests
 
-Camera discovery uses OpenCV and may take a few seconds while checking device indices. Network stream configuration and continuous capture are part of the camera subsystem milestone.
+Camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed; capture runs on a background Qt thread and can be stopped independently. Network stream configuration, synchronization, and detachable windows remain future camera milestones.
 
 ## Planned subsystems
 
