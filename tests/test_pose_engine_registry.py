@@ -1,0 +1,66 @@
+"""Tests for the switchable pose-engine registry and adapters."""
+from __future__ import annotations
+
+import sys
+import types
+
+import numpy as np
+import pytest
+
+from vectra.pose.estimator import PoseEstimator
+from vectra.pose.mediapipe import MEDIAPIPE_TO_COCO17, MediaPipePoseEstimator
+from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
+from vectra.pose.rtmpose import RTMPoseEstimator
+
+
+def test_registry_exposes_all_four_engines():
+    assert set(POSE_ENGINES) == {"openpose", "mediapipe", "rtmpose", "yolo"}
+
+
+def test_registry_creates_yolo_without_loading_optional_package(tmp_path):
+    estimator = create_pose_estimator("yolo", models_dir=tmp_path)
+    assert isinstance(estimator, PoseEstimator)
+    assert estimator.model_name.endswith("yolo11n-pose.pt")
+
+
+def test_registry_rejects_unknown_engine(tmp_path):
+    with pytest.raises(ValueError, match="Unknown pose engine"):
+        create_pose_estimator("unknown", models_dir=tmp_path)
+
+
+def test_mediapipe_mapping_has_unique_17_coco_landmarks():
+    assert len(MEDIAPIPE_TO_COCO17) == 17
+    assert len(set(MEDIAPIPE_TO_COCO17)) == 17
+    assert MEDIAPIPE_TO_COCO17[0] == 0
+    assert MEDIAPIPE_TO_COCO17[5:7] == (11, 12)
+
+
+def test_rtmpose_adapter_converts_mmpose_coco_output(monkeypatch):
+    class FakeInferencer:
+        def __init__(self, pose2d):
+            assert pose2d == "rtmpose-m_8xb256-420e_coco-256x192"
+
+        def __call__(self, _frame, return_vis=False):
+            yield {"predictions": [[{
+                "keypoints": [[float(i), float(i + 1)] for i in range(17)],
+                "keypoint_scores": [0.9] * 17,
+            }]]}
+
+    apis = types.ModuleType("mmpose.apis")
+    apis.MMPoseInferencer = FakeInferencer
+    package = types.ModuleType("mmpose")
+    package.apis = apis
+    monkeypatch.setitem(sys.modules, "mmpose", package)
+    monkeypatch.setitem(sys.modules, "mmpose.apis", apis)
+
+    estimator = RTMPoseEstimator()
+    detections = estimator.infer(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert len(detections) == 1
+    assert detections[0].keypoints.shape == (17, 3)
+    assert np.allclose(detections[0].keypoints[0], [0, 1, 0.9])
+
+
+def test_mediapipe_model_missing_reports_configuration_path(tmp_path):
+    estimator = MediaPipePoseEstimator(tmp_path / "missing.task")
+    with pytest.raises(RuntimeError, match="model is missing"):
+        estimator.load()
