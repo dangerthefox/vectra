@@ -30,6 +30,7 @@ def test_registry_creates_directml_without_loading_onnxruntime(tmp_path):
     assert estimator.model_path == tmp_path / "yolo11n-pose.onnx"
     assert estimator.device_id == 1
 
+
 def test_registry_rejects_unknown_engine(tmp_path):
     with pytest.raises(ValueError, match="Unknown pose engine"):
         create_pose_estimator("unknown", models_dir=tmp_path)
