@@ -68,3 +68,39 @@ def test_download_model_reuses_verified_existing_file(tmp_path, monkeypatch):
         min_bytes=100,
     )
     assert result == target
+
+
+
+def test_openpose_uses_verified_mirror_before_upstream_fallback(tmp_path, monkeypatch):
+    attempted = []
+
+    def fake_download(url, destination, **kwargs):
+        attempted.append(url)
+        assert kwargs["sha256"] == model_assets.OPENPOSE_BODY25_SHA256
+        assert kwargs["min_bytes"] == 100 * 1024 * 1024
+        if len(attempted) == 1:
+            raise RuntimeError("HTTP Error 502: Bad Gateway")
+        return destination
+
+    monkeypatch.setattr(model_assets, "download_model", fake_download)
+    result = model_assets.ensure_openpose_body25(tmp_path / "openpose-models")
+
+    assert attempted == [
+        model_assets.OPENPOSE_BODY25_MIRROR_URL,
+        model_assets.OPENPOSE_BODY25_URL,
+    ]
+    assert result == (
+        tmp_path / "openpose-models" / "pose" / "body_25" / "pose_iter_584000.caffemodel"
+    )
+
+
+def test_openpose_reports_both_failed_download_sources(tmp_path, monkeypatch):
+    def fail_download(url, _destination, **_kwargs):
+        raise RuntimeError(f"failed: {url}")
+
+    monkeypatch.setattr(model_assets, "download_model", fail_download)
+    with pytest.raises(RuntimeError, match="All BODY_25 model download sources failed") as error:
+        model_assets.ensure_openpose_body25(tmp_path / "openpose-models")
+
+    assert model_assets.OPENPOSE_BODY25_MIRROR_URL in str(error.value)
+    assert model_assets.OPENPOSE_BODY25_URL in str(error.value)
