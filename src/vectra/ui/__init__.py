@@ -1,0 +1,1 @@
+"""Vectra desktop user interface."""
