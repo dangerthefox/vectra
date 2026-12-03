@@ -750,6 +750,30 @@ class MainWindow(QMainWindow):
         if callable(frame):
             frame()
 
+    def _set_filter_min_cutoff(self, value: float) -> None:
+        self.runtime.filters.set_parameters(min_cutoff=value)
+        self.inspector_labels["filter"].setText(
+            f"One-Euro filter: {self.runtime.filters.min_cutoff:.2f} Hz min cutoff · "
+            f"beta {self.runtime.filters.beta:.3f}"
+        )
+
+    def _set_filter_beta(self, value: float) -> None:
+        self.runtime.filters.set_parameters(beta=value)
+        self.inspector_labels["filter"].setText(
+            f"One-Euro filter: {self.runtime.filters.min_cutoff:.2f} Hz min cutoff · "
+            f"beta {self.runtime.filters.beta:.3f}"
+        )
+
+    def _update_tracker_readouts(self, joints: dict) -> None:
+        for name, label in self.tracker_readouts.items():
+            point = joints.get(name)
+            if point is None or len(point) != 3:
+                label.setText("—")
+            else:
+                label.setText(
+                    f"{point[0]:+.2f}, {point[1]:+.2f}, {point[2]:+.2f} m"
+                )
+
     def _on_live_pose(self, result: dict) -> None:
         joints = result.get("fbt", {})
         selected = result.get("selected_people", {})
@@ -763,9 +787,7 @@ class MainWindow(QMainWindow):
                     else self._live_pose_fps * 0.8 + instantaneous_fps * 0.2
                 )
         self._last_pose_update_time = now
-        self._last_live_trackers = joints
         self._tracking_state = "Tracking" if joints else "Detecting / reconstructing"
-        self._refresh_inspector()
         reconstructed = result.get("joints_3d", {})
         residuals = result.get("reprojection_error_px", {})
         camera_details = result.get("camera_diagnostics", {})
@@ -841,6 +863,8 @@ class MainWindow(QMainWindow):
                     lines.append(f"  behind camera: {detail['behind_cameras']}")
         self._tracking_monitor_message("\n".join(lines))
         if not joints:
+            self._last_live_trackers = {}
+            self._update_tracker_readouts({})
             self._filter_active = False
             self._refresh_inspector()
             self.viewport_status.setText(
@@ -855,15 +879,39 @@ class MainWindow(QMainWindow):
             return
         timestamp = float(result.get("timestamp", time.monotonic()))
         filtered = self.runtime.filters.update(joints, timestamp)
-        self._filter_active = bool(filtered)
+        enabled = {
+            name: point for name, point in filtered.items()
+            if name in self.tracker_checks and self.tracker_checks[name].isChecked()
+        }
+        rotations = {
+            name: value for name, value in result.get("rotations", {}).items()
+            if name in enabled
+        }
+        self._last_live_trackers = enabled
+        self._update_tracker_readouts(enabled)
+        self._filter_active = bool(enabled)
         self._refresh_inspector()
-        self.viewport_widget.set_skeleton(filtered)
+        self.viewport_widget.set_skeleton(enabled)
         self.viewport_status.setText(
-            f"Live skeleton · {len(filtered)} visible trackers · "
+            f"Live skeleton · {len(enabled)} enabled trackers · "
             f"{len(reconstructed)} reconstructed COCO joints"
         )
-        self.runtime.recorder.write(filtered, timestamp)
-        self.runtime.osc.send_skeleton(filtered, result.get("rotations", {}))
+        self.runtime.recorder.write(enabled, timestamp)
+        self.runtime.osc.send_skeleton(enabled, rotations)
+        if self.runtime.relay.running:
+            self.runtime.relay.publish(enabled, timestamp)
+        if time.monotonic() - self._last_osc_log_time >= 1.0:
+            if self.osc_enabled.isChecked():
+                self._append_osc_debug(
+                    f"OSC TX · {len(enabled)} trackers · "
+                    f"{self.osc_host.text()}:{self.osc_port.value()} · "
+                    f"{self._live_pose_fps:.1f} frames/s"
+                )
+            if self.runtime.relay.running:
+                self._append_osc_debug(
+                    f"HTTP relay published skeleton · {len(enabled)} trackers"
+                )
+            self._last_osc_log_time = time.monotonic()
         self.runtime.frames += 1
         self.statusBar().showMessage(
             f"Live {POSE_ENGINES[self._selected_pose_engine]} tracking · "
@@ -1002,6 +1050,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("OSC will be enabled when live tracking starts")
         self.osc_host.setEnabled(not enabled)
         self.osc_port.setEnabled(not enabled)
+        self._append_osc_debug(
+            f"OSC {'enabled' if enabled else 'disabled'} · "
+            f"{self.osc_host.text()}:{self.osc_port.value()}"
+        )
 
     def _configure_relay(self, enabled: bool) -> None:
         try:
@@ -1010,10 +1062,12 @@ class MainWindow(QMainWindow):
                 host,port=self.runtime.relay.start()
                 self.relay_url_label.setText(f"GET http://{host}:{port}/skeleton")
                 self.relay_port.setEnabled(False)
+                self._append_osc_debug(f"HTTP relay started · {host}:{port}")
             else:
                 self.runtime.relay.close()
                 self.relay_url_label.setText("Relay: stopped")
                 self.relay_port.setEnabled(True)
+                self._append_osc_debug("HTTP relay stopped")
         except OSError as error:
             self.relay_enabled.blockSignals(True)
             self.relay_enabled.setChecked(False)
@@ -1024,6 +1078,7 @@ class MainWindow(QMainWindow):
         try:
             self.runtime.osc.send_zero()
             self.runtime.filters.reset()
+            self._append_osc_debug("OSC zero / reset pose packets sent")
             self.statusBar().showMessage("Zero / reset pose packets sent")
         except OSError as error:
             QMessageBox.warning(self, "OSC send failed", str(error))
