@@ -530,7 +530,7 @@ class MainWindow(QMainWindow):
             # submit_frame is lock-protected and does no image processing; queuing
             # every 30 FPS frame through the GUI thread can otherwise build latency.
             preview_worker.frame_packet_ready.connect(
-                lambda packet,target=worker: target.submit_packet(packet),
+                lambda packet,cid=camera_id,target=worker: target.submit_packet(packet,cid),
                 Qt.ConnectionType.DirectConnection,
             )
             sources.append(source)
