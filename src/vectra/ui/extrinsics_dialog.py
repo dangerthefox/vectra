@@ -9,8 +9,8 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
-from vectra.calibration.charuco import CharucoBoardConfig, CameraIntrinsics
-from vectra.calibration.extrinsics import calibrate_shared_board
+from vectra.calibration.charuco import ArucoMarkerConfig, CameraIntrinsics
+from vectra.calibration.extrinsics import BoardPose, relative_extrinsics
 from vectra.calibration.profile import CalibrationProfile, CameraCalibration, save_profile
 from vectra.cameras.preview import CameraPreviewWorker
 
@@ -23,9 +23,9 @@ class ExtrinsicsWizardDialog(QDialog):
             raise ValueError("Extrinsic calibration requires at least two cameras.")
         self.cameras=cameras
         self.output_dir=Path(output_dir)
-        self.board_config=CharucoBoardConfig()
-        self.board=self.board_config.create_board()
-        self.dictionary=cv2.aruco.getPredefinedDictionary(self.board_config.dictionary_id)
+        self.marker_config=ArucoMarkerConfig()
+        self.dictionary=cv2.aruco.getPredefinedDictionary(self.marker_config.dictionary_id)
+        self.detector=cv2.aruco.ArucoDetector(self.dictionary, cv2.aruco.DetectorParameters())
         self.latest_frames={}
         self.workers=[]
         self.intrinsics={}
@@ -49,18 +49,18 @@ class ExtrinsicsWizardDialog(QDialog):
         self.resize(650,260)
         layout=QVBoxLayout(self)
         layout.addWidget(QLabel(
-            "Keep the ChArUco board still and visible to every camera. "
-            "Capture one shared board pose to solve camera positions relative to the first camera."
+            "Keep the single ArUco marker still and visible to every camera. "
+            "Capture one shared marker pose to solve camera positions relative to the first camera."
         ))
         self.status=QLabel("Connecting to cameras…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         actions=QHBoxLayout()
-        self.capture_button=QPushButton("Capture Shared Board Pose")
+        self.capture_button=QPushButton("Capture Shared Marker Pose")
         self.capture_button.clicked.connect(self.capture_and_solve)
         self.capture_button.setEnabled(False)
         actions.addWidget(self.capture_button)
-        board_button=QPushButton("Save Printable Board")
+        board_button=QPushButton("Save Single Marker PNG")
         board_button.clicked.connect(self.save_board)
         actions.addWidget(board_button)
         close_button=QPushButton("Close")
@@ -86,8 +86,8 @@ class ExtrinsicsWizardDialog(QDialog):
 
     def save_board(self):
         selected, _ = QFileDialog.getSaveFileName(
-            self, "Save ChArUco Board",
-            str(self.output_dir / "charuco_board.png"),
+            self, "Save Single ArUco Marker",
+            str(self.output_dir / "aruco_marker_0.png"),
             "PNG image (*.png);;All files (*.*)"
         )
         if not selected:
@@ -97,7 +97,7 @@ class ExtrinsicsWizardDialog(QDialog):
             destination = destination.with_suffix(".png")
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            self.board_config.save_image(destination)
+            self.marker_config.save_image(destination)
         except OSError as error:
             QMessageBox.critical(self,"Could not save board",str(error))
             return
@@ -111,21 +111,29 @@ class ExtrinsicsWizardDialog(QDialog):
         for camera_id,_source,name,_fingerprint in self.cameras:
             frame=self.latest_frames[camera_id]
             gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
-            detector=cv2.aruco.ArucoDetector(self.dictionary)
-            marker_corners,marker_ids,_=detector.detectMarkers(gray)
-            if marker_ids is None or len(marker_ids)==0:
-                self.status.setText(f"ChArUco board not detected in {name}.")
+            marker_corners,marker_ids,_=self.detector.detectMarkers(gray)
+            if marker_ids is None:
+                self.status.setText(f"Single ArUco marker not detected in {name}.")
                 return
-            count,corners,ids=cv2.aruco.interpolateCornersCharuco(
-                marker_corners,marker_ids,gray,self.board
+            matches=[i for i,value in enumerate(marker_ids.reshape(-1))
+                     if int(value)==self.marker_config.marker_id]
+            if not matches:
+                self.status.setText(f"Marker ID {self.marker_config.marker_id} not visible in {name}.")
+                return
+            image_points=np.asarray(marker_corners[matches[0]],dtype=np.float32).reshape(4,2)
+            ok,rvec,tvec=cv2.solvePnP(
+                self.marker_config.object_corners(),image_points,
+                self.intrinsics[camera_id][0],self.intrinsics[camera_id][1],
+                flags=cv2.SOLVEPNP_IPPE_SQUARE,
             )
-            if corners is None or ids is None or int(count)<6:
-                self.status.setText(f"Need at least 6 ChArUco corners visible in {name}; found {int(count or 0)}.")
+            if not ok:
+                self.status.setText(f"Could not solve marker pose in {name}.")
                 return
-            captures[camera_id]=(corners,ids)
+            rotation,_=cv2.Rodrigues(rvec)
+            captures[camera_id]=BoardPose(rotation,tvec.reshape(3))
         try:
             reference=self.cameras[0][0]
-            poses=calibrate_shared_board(captures,self.intrinsics,self.board,reference)
+            poses=relative_extrinsics(captures,reference)
             camera_profiles={
                 camera_id:CameraCalibration(
                     intrinsics=CameraIntrinsics.load_json(
@@ -138,7 +146,7 @@ class ExtrinsicsWizardDialog(QDialog):
             }
             profile=CalibrationProfile(
                 name="Vectra Studio",
-                board_config=asdict(self.board_config),
+                board_config={"type":"single_aruco_marker",**asdict(self.marker_config)},
                 cameras=camera_profiles,
             )
             selected, _ = QFileDialog.getSaveFileName(
@@ -160,7 +168,7 @@ class ExtrinsicsWizardDialog(QDialog):
             self,"Multi-camera calibration saved",
             f"Reference camera: {reference}\nCameras calibrated: {len(poses)}\n\n{destination}"
         )
-        self.status.setText(f"Saved shared multi-camera calibration · {len(poses)} cameras")
+        self.status.setText(f"Saved shared single-marker multi-camera calibration · {len(poses)} cameras")
 
     def closeEvent(self,event):
         for worker in self.workers:
