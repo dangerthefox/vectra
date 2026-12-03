@@ -18,7 +18,7 @@ MEDIAPIPE_FULL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/1/pose_landmarker_full.task"
 )
-MEDIAPIPE_FULL_SHA256 = "4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad"
+MEDIAPIPE_FULL_SHA256 = "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1"
 YOLO11N_POSE_URL = (
     "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n-pose.pt"
 )
@@ -40,7 +40,7 @@ def download_model(
     sha256: str | None = None,
     md5: str | None = None,
     min_bytes: int = 1024,
-    timeout: int = 60,
+    timeout: int = 120,
 ) -> Path:
     """Download a model atomically and verify its size and optional digest."""
     target = Path(destination).expanduser()
