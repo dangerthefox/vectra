@@ -181,7 +181,6 @@ class PoseModelManagerDialog(QDialog):
         self._start_next()
 
     def _start_next(self) -> None:
-        if not self._sequence:
             self.progress.hide()
             self.download_all_button.setEnabled(True)
             self._refresh_status()
