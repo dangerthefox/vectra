@@ -526,11 +526,19 @@ class MainWindow(QMainWindow):
             if preview_worker is None:
                 QMessageBox.warning(self,"Camera unavailable",f"Could not start camera {camera_id}.")
                 return
+            # Feed the inference mailbox directly from the capture thread.
+            # submit_frame is lock-protected and does no image processing; queuing
+            # every 30 FPS frame through the GUI thread can otherwise build latency.
             preview_worker.raw_frame_ready.connect(
-                lambda frame,cid=camera_id,target=worker: target.submit_frame(cid,frame)
+                lambda frame,cid=camera_id,target=worker: target.submit_frame(cid,frame),
+                Qt.ConnectionType.DirectConnection,
             )
             sources.append(source)
         self._show_tracking_monitor()
+        self._tracking_monitor_message(
+            "Calibration loaded. Starting YOLO and waiting for frames from: "
+            + ", ".join(engine.projections.keys())
+        )
         worker.pose_ready.connect(self._on_live_pose)
         worker.status_changed.connect(self._on_tracking_status)
         worker.error_occurred.connect(self._live_pose_error)
