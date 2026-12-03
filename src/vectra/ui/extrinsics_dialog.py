@@ -29,13 +29,20 @@ class ExtrinsicsWizardDialog(QDialog):
         self.latest_frames={}
         self.workers=[]
         self.intrinsics={}
+        self.intrinsics_paths={}
         self.captures={}
         for camera_id,_source,name,_fingerprint in cameras:
             safe=re.sub(r"[^a-zA-Z0-9_-]+","_",name).strip("_") or "camera"
-            path=self.output_dir/f"{safe}_intrinsics.json"
-            if not path.exists():
-                raise FileNotFoundError(f"Missing intrinsic calibration for {name}: {path}")
+            suggested = self.output_dir / f"{safe}_intrinsics.json"
+            selected, _ = QFileDialog.getOpenFileName(
+                self, f"Choose {name} Intrinsics", str(suggested),
+                "JSON calibration (*.json);;All files (*.*)"
+            )
+            if not selected:
+                raise ValueError(f"No intrinsic calibration selected for {name}.")
+            path=Path(selected)
             profile=CameraIntrinsics.load_json(path)
+            self.intrinsics_paths[camera_id]=path
             self.intrinsics[camera_id]=(np.asarray(profile.camera_matrix,dtype=float),
                                         np.asarray(profile.distortion_coefficients,dtype=float))
         self.setWindowTitle("Vectra · Multi-Camera Extrinsics")
@@ -122,7 +129,7 @@ class ExtrinsicsWizardDialog(QDialog):
             camera_profiles={
                 camera_id:CameraCalibration(
                     intrinsics=CameraIntrinsics.load_json(
-                        self.output_dir/f"{(re.sub(r'[^a-zA-Z0-9_-]+','_',name).strip('_') or 'camera')}_intrinsics.json"
+                        self.intrinsics_paths[camera_id]
                     ),
                     rotation_matrix=poses[camera_id].rotation.astype(float).tolist(),
                     translation_vector=poses[camera_id].translation.astype(float).tolist(),
