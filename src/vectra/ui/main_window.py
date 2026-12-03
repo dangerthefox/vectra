@@ -8,7 +8,7 @@ from pathlib import Path
 from datetime import datetime
 
 from PySide6.QtCore import QTimer, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -88,6 +88,8 @@ class MainWindow(QMainWindow):
         self.camera_manager = CameraManager()
         self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
         self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
+        self._camera_raw_pixmaps: dict[int | str, QPixmap] = {}
+        self._tracking_camera_sources: dict[str, int | str] = {}
         self._camera_popouts: dict[int | str, CameraPopoutWindow] = {}
         self._recorded_clips: dict[str, str] = {}
         self.project_camera_list: QListWidget | None = None
@@ -539,6 +541,8 @@ class MainWindow(QMainWindow):
         if self._pose_worker is not None:
             self._disconnect_tracking_packet_sources()
             self._pose_worker.stop()
+            self._draw_camera_pose_overlays({})
+            self._tracking_camera_sources.clear()
             self.live_pose_button.setText("Stopping tracking…")
             self.live_pose_button.setEnabled(False)
             self.statusBar().showMessage("Stopping after the current inference frame…")
@@ -641,6 +645,9 @@ class MainWindow(QMainWindow):
             )
             self._tracking_packet_slots[source] = packet_slot
             sources.append(source)
+        self._tracking_camera_sources = {
+            camera_id: available[camera_id] for camera_id in engine.projections
+        }
         self._show_tracking_monitor()
         self._tracking_monitor_message(
             f"Calibration loaded. Starting {POSE_ENGINES[self._selected_pose_engine]} and waiting for frames from: "
@@ -686,6 +693,11 @@ class MainWindow(QMainWindow):
         reconstructed = result.get("joints_3d", {})
         residuals = result.get("reprojection_error_px", {})
         camera_details = result.get("camera_diagnostics", {})
+        self._draw_camera_pose_overlays(
+            result.get("camera_keypoints", {}),
+            result.get("camera_bboxes", {}),
+            camera_details,
+        )
         joint_details = result.get("joint_diagnostics", {})
         rejection_counts = result.get("rejection_counts", {})
         thresholds = result.get("tracking_thresholds", {})
@@ -808,6 +820,8 @@ class MainWindow(QMainWindow):
             # final thread cleanup before releasing the QThread wrapper.
             self._pose_worker.wait()
             self._pose_worker = None
+            self._draw_camera_pose_overlays({})
+            self._tracking_camera_sources.clear()
             self._tracking_state = "Idle"
             self._pose_model_loaded = False
             self._refresh_inspector()
@@ -1444,8 +1458,11 @@ class MainWindow(QMainWindow):
         )
 
     def _show_frame(self, target: QLabel, image, source: int | str | None = None) -> None:
+        raw_pixmap = QPixmap.fromImage(image)
+        if source is not None:
+            self._camera_raw_pixmaps[source] = raw_pixmap
         target.setPixmap(
-            QPixmap.fromImage(image).scaled(
+            raw_pixmap.scaled(
                 target.size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
@@ -1453,6 +1470,78 @@ class MainWindow(QMainWindow):
         )
         if source in self._camera_popouts:
             self._camera_popouts[source].set_frame(image)
+
+    def _draw_camera_pose_overlays(
+        self,
+        camera_keypoints: dict | None,
+        camera_bboxes: dict | None = None,
+        camera_diagnostics: dict | None = None,
+    ) -> None:
+        """Draw the latest selected COCO-17 pose over each camera preview."""
+        camera_keypoints = camera_keypoints or {}
+        camera_bboxes = camera_bboxes or {}
+        camera_diagnostics = camera_diagnostics or {}
+        bones = (
+            (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
+            (5, 11), (6, 12), (11, 12), (11, 13), (13, 15),
+            (12, 14), (14, 16), (0, 1), (0, 2), (1, 3), (2, 4),
+        )
+        for camera_id, source in self._tracking_camera_sources.items():
+            card = self._camera_cards.get(source if isinstance(source, int) else (
+                source if source in self._recorded_clips else f"network:{source}"
+            ))
+            if card is None:
+                continue
+            _frame, preview, _toggle = card
+            raw = self._camera_raw_pixmaps.get(source)
+            if raw is None or raw.isNull():
+                continue
+            pixmap = raw.scaled(
+                preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            points = camera_keypoints.get(camera_id)
+            if points:
+                detail = camera_diagnostics.get(camera_id, {})
+                frame_size = detail.get("frame_size") or [raw.width(), raw.height()]
+                frame_width = max(1.0, float(frame_size[0]))
+                frame_height = max(1.0, float(frame_size[1]))
+                scale_x = pixmap.width() / frame_width
+                scale_y = pixmap.height() / frame_height
+                painter = QPainter(pixmap)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                skeleton_pen = QPen(QColor("#54d6ff"), 2.2)
+                skeleton_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(skeleton_pen)
+                pixel_points = []
+                for point in points:
+                    x, y, confidence = (float(point[0]), float(point[1]), float(point[2]))
+                    pixel_points.append((
+                        int(round(x * scale_x)),
+                        int(round(y * scale_y)),
+                        confidence,
+                    ))
+                for first, second in bones:
+                    a, b = pixel_points[first], pixel_points[second]
+                    if a[2] >= 0.2 and b[2] >= 0.2:
+                        painter.drawLine(a[0], a[1], b[0], b[1])
+                painter.setPen(QPen(QColor("#0b1118"), 1.0))
+                painter.setBrush(QColor("#7ce7ff"))
+                for x, y, confidence in pixel_points:
+                    if confidence >= 0.2:
+                        painter.drawEllipse(x - 3, y - 3, 6, 6)
+                bbox = camera_bboxes.get(camera_id)
+                if bbox and len(bbox) == 4:
+                    x1, y1, x2, y2 = bbox
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor("#a78bfa"), 1.6))
+                    painter.drawRect(
+                        int(x1 * scale_x), int(y1 * scale_y),
+                        int((x2 - x1) * scale_x), int((y2 - y1) * scale_y),
+                    )
+                painter.end()
+            preview.setPixmap(pixmap)
 
     def _popout_camera(self, source: int | str, title: str) -> None:
         window = self._camera_popouts.get(source)
@@ -1496,6 +1585,7 @@ class MainWindow(QMainWindow):
             worker.stop()
             self._preview_workers.pop(source, None)
         self.synchronizer.remove(str(source))
+        self._camera_raw_pixmaps.pop(source, None)
         card_key = source if isinstance(source, int) else (
             source if source in self._recorded_clips else f"network:{source}"
         )
