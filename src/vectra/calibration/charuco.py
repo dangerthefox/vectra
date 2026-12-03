@@ -23,12 +23,12 @@ class CharucoBoardConfig:
     dictionary_id: int = cv2.aruco.DICT_4X4_50
 
     def __post_init__(self) -> None:
-        if self.squares_x < 2 or self.squares_y < 2:
-            raise ValueError("An ArUco GridBoard needs at least 2 markers per side.")
+        if self.squares_x < 3 or self.squares_y < 3:
+            raise ValueError("An ArUco GridBoard needs at least 3 squares per side.")
         if self.square_length <= 0 or self.marker_length <= 0:
             raise ValueError("Marker dimensions must be positive.")
-        if self.marker_length > self.square_length:
-            raise ValueError("Marker length cannot exceed the grid cell size.")
+        if self.marker_length >= self.square_length:
+            raise ValueError("Marker length must be smaller than the grid cell size.")
 
     def create_board(self) -> Any:
         dictionary = cv2.aruco.getPredefinedDictionary(self.dictionary_id)
@@ -42,7 +42,7 @@ class CharucoBoardConfig:
 
     def render_image(self, pixels_per_square: int = 180, margin_pixels: int = 40) -> np.ndarray:
         if pixels_per_square < 32 or margin_pixels < 0:
-            raise ValueError("Invalid board render dimensions.")
+            raise ValueError("pixels_per_square must be at least 32 and margin_pixels cannot be negative.")
         board = self.create_board()
         return board.generateImage(
             (self.squares_x * pixels_per_square + 2 * margin_pixels,
