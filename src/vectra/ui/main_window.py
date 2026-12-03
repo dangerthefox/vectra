@@ -257,13 +257,13 @@ class MainWindow(QMainWindow):
         model_button = QPushButton("Pose Model Manager · Download YOLO")
         model_button.clicked.connect(self._open_pose_model_manager)
         layout.addWidget(model_button)
-        self.live_pose_button = QPushButton("Load Calibration & Start Live Pose")
-        self.live_pose_button.clicked.connect(self._toggle_live_pose)
-        layout.addWidget(self.live_pose_button)
-        self.start_button = QPushButton("Start Live Session")
+        self.start_button = QPushButton("Start Real Tracking")
         self.start_button.setObjectName("Primary")
-        self.start_button.setText("Start Demo Tracking")
-        self.start_button.clicked.connect(self._toggle_tracking)
+        self.start_button.setToolTip(
+            "Run YOLO pose detection on calibrated live cameras and reconstruct a 3D skeleton."
+        )
+        self.start_button.clicked.connect(self._toggle_live_pose)
+        self.live_pose_button = self.start_button
         layout.addWidget(self.start_button)
         self.record_button = QPushButton("●  Record Take")
         self.record_button.setCheckable(True)
@@ -354,7 +354,7 @@ class MainWindow(QMainWindow):
             worker=self._pose_worker
             self._pose_worker=None
             worker.stop()
-            self.live_pose_button.setText("Load Calibration & Start Live Pose")
+            self.live_pose_button.setText("Start Real Tracking")
             self.statusBar().showMessage("Live pose tracking stopped")
             return
         selected,_=QFileDialog.getOpenFileName(
@@ -416,7 +416,7 @@ class MainWindow(QMainWindow):
         worker.finished.connect(self._live_pose_finished)
         self._pose_worker=worker
         self._live_pose_sources=sources
-        self.live_pose_button.setText("Stop Live Pose Tracking")
+        self.live_pose_button.setText("Stop Real Tracking")
         self.session_label.setText("●  TRACKING · LIVE")
         worker.start()
 
