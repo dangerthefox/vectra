@@ -847,7 +847,9 @@ class MainWindow(QMainWindow):
             self._stop_preview(source)
             return
 
-        card_key = source if isinstance(source, int) else f"network:{source}"
+        card_key = source if isinstance(source, int) else (
+            source if source in self._recorded_clips else f"network:{source}"
+        )
         card_data = self._camera_cards.get(card_key)
         if card_data is None:
             return
