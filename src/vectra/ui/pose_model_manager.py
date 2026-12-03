@@ -211,7 +211,8 @@ class PoseModelManagerDialog(QDialog):
         label, _button = self._rows[key]
         label.setText(message)
         label.setStyleSheet("color: #fca5a5;")
-        self._sequence.clear()
+        # Keep processing the remaining entries during Download All; each row
+        # retains its own error so the user can see which prerequisites failed.
         self._continue_or_finish()
 
     def _continue_or_finish(self) -> None:
