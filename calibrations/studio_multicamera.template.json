@@ -1,0 +1,42 @@
+{
+  "_template_only": true,
+  "_instructions": "TEMPLATE ONLY — do not load this file as a calibration profile. Run Vectra's intrinsic calibration for each camera, then the multi-camera extrinsics wizard. Save the resulting studio_multicamera.json from the wizard.",
+  "version": 1,
+  "name": "Vectra Studio — UNCALIBRATED TEMPLATE",
+  "board_config": {
+    "type": "single_aruco_marker",
+    "marker_length": 0.2,
+    "marker_id": 0,
+    "dictionary_id": 0
+  },
+  "cameras": {
+    "camera_1": {
+      "intrinsics": {
+        "schema_version": 1,
+        "image_width": null,
+        "image_height": null,
+        "camera_matrix": null,
+        "distortion_coefficients": null,
+        "reprojection_error": null,
+        "samples_used": null,
+        "calibrated_at": null
+      },
+      "rotation_matrix": null,
+      "translation_vector": null
+    },
+    "camera_2": {
+      "intrinsics": {
+        "schema_version": 1,
+        "image_width": null,
+        "image_height": null,
+        "camera_matrix": null,
+        "distortion_coefficients": null,
+        "reprojection_error": null,
+        "samples_used": null,
+        "calibrated_at": null
+      },
+      "rotation_matrix": null,
+      "translation_vector": null
+    }
+  }
+}
