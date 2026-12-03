@@ -15,18 +15,18 @@ class CameraPreviewWorker(QThread):
     frame_ready = Signal(QImage)
     error_occurred = Signal(str)
 
-    def __init__(self, device_index: int, parent=None) -> None:
+    def __init__(self, source: int | str, parent=None) -> None:
         super().__init__(parent)
-        self.device_index = device_index
+        self.source = source
         self._running = Event()
         self._running.set()
 
     def run(self) -> None:
-        capture = cv2.VideoCapture(self.device_index, cv2.CAP_ANY)
+        capture = cv2.VideoCapture(self.source, cv2.CAP_ANY)
         try:
             if not capture.isOpened():
                 self.error_occurred.emit(
-                    f"Unable to reopen camera device {self.device_index}."
+                    f"Unable to open camera source {self.source}."
                 )
                 return
 
@@ -35,7 +35,7 @@ class CameraPreviewWorker(QThread):
                 ok, frame = capture.read()
                 if not ok:
                     self.error_occurred.emit(
-                        f"Camera {self.device_index + 1} stopped returning frames."
+                        f"Camera source {self.source} stopped returning frames."
                     )
                     break
 
