@@ -2,7 +2,7 @@
 
 **Vectra** is a desktop motion-capture studio for real-time multi-camera 3D full-body pose tracking and VR integration.
 
-The project is being built in deliberate, testable stages. It now includes a working Qt studio, camera capture, guided per-camera single-ArUco-marker intrinsics, shared-marker multi-camera extrinsics, a calibrated YOLO-Pose reconstruction engine, a 3D viewport, filtering, VRChat OSC, HTTP relay, and motion take recording/playback. Hardware-specific quality still depends on camera placement, calibration, and the user's GPU/model setup.
+The project is being built in deliberate, testable stages. It includes a Qt studio, camera capture, guided per-camera single-ArUco-marker intrinsics, shared-marker multi-camera extrinsics, an OpenPose BODY_25 adapter feeding calibrated multi-camera 3D reconstruction, a 3D viewport, filtering, VRChat OSC, HTTP relay, and motion take recording/playback. Hardware-specific quality still depends on camera placement, calibration, and the user's GPU/model setup.
 
 ## Requirements
 
