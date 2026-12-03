@@ -7,7 +7,7 @@ import numpy as np
 from vectra.calibration.profile import CalibrationProfile
 from vectra.fusion.triangulation import CameraObservation, triangulate_skeleton
 from vectra.pose.estimator import PoseEstimator
-from vectra.skeleton.solver import COCO_KEYPOINTS, map_coco_to_fbt
+from vectra.skeleton.solver import COCO_KEYPOINTS, estimate_tracker_rotations, map_coco_to_fbt
 
 
 class PoseModel(Protocol):
@@ -63,7 +63,7 @@ class MultiCameraPoseEngine:
         )
         return {
             "joints_3d":joints,
-            "fbt":map_coco_to_fbt(joints),
+            "fbt":map_coco_to_fbt(joints),\n            "rotations":estimate_tracker_rotations(map_coco_to_fbt(joints)),
             "confidence":confidence,
             "reprojection_error_px":residuals,
             "selected_people":people,
