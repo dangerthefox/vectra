@@ -177,14 +177,42 @@ class CameraIntrinsics:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "CameraIntrinsics":
+        if not isinstance(data, dict):
+            raise ValueError("Camera intrinsics must be a JSON object.")
         version = data.get("schema_version", 1)
         if version != 1:
             raise ValueError(f"Unsupported calibration profile version: {version}")
-        profile = cls(**{key: value for key, value in data.items() if key != "schema_version"})
+        required = (
+            "image_width", "image_height", "camera_matrix",
+            "distortion_coefficients", "reprojection_error",
+            "samples_used", "calibrated_at",
+        )
+        missing = [key for key in required if key not in data]
+        if missing:
+            raise ValueError(
+                "Camera intrinsics are incomplete; missing: " + ", ".join(missing)
+            )
+        placeholders = [key for key in required if data[key] is None]
+        if placeholders:
+            raise ValueError(
+                "This calibration contains empty template fields ("
+                + ", ".join(placeholders)
+                + "). Run intrinsic calibration for this camera before loading it."
+            )
+        try:
+            profile = cls(**{key: value for key, value in data.items() if key != "schema_version"})
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"Invalid camera intrinsics: {error}") from error
         if profile.image_width <= 0 or profile.image_height <= 0:
             raise ValueError("Calibration image dimensions must be positive.")
-        if len(profile.camera_matrix) != 3 or any(len(row) != 3 for row in profile.camera_matrix):
+        if (
+            len(profile.camera_matrix) != 3
+            or any(not isinstance(row, (list, tuple)) or len(row) != 3
+                   for row in profile.camera_matrix)
+        ):
             raise ValueError("Camera matrix must be 3x3.")
+        if len(profile.distortion_coefficients) < 4:
+            raise ValueError("At least four distortion coefficients are required.")
         if profile.samples_used < 5:
             raise ValueError("A saved calibration must contain at least 5 samples.")
         return profile
