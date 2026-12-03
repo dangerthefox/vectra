@@ -149,10 +149,43 @@ class CharucoCalibrationSession:
         self._all_corners: list[np.ndarray] = []
         self._all_ids: list[np.ndarray] = []
         self._image_size: tuple[int, int] | None = None
+        self._charuco_detector = (
+            cv2.aruco.CharucoDetector(self.board)
+            if hasattr(cv2.aruco, "CharucoDetector")
+            else None
+        )
+        self._marker_detector = cv2.aruco.ArucoDetector(self.dictionary)
 
     @property
     def sample_count(self) -> int:
         return len(self._all_corners)
+
+    def detect_frame(
+        self, frame: np.ndarray
+    ) -> tuple[list[np.ndarray], np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+        """Return marker and interpolated ChArUco detections across OpenCV APIs."""
+        if frame is None or frame.size == 0:
+            raise ValueError("Cannot detect a board in an empty image.")
+        gray = (
+            cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if frame.ndim == 3
+            else frame
+        )
+        if self._charuco_detector is not None:
+            corners, ids, marker_corners, marker_ids = (
+                self._charuco_detector.detectBoard(gray)
+            )
+            return marker_corners or [], marker_ids, corners, ids
+
+        marker_corners, marker_ids, _rejected = self._marker_detector.detectMarkers(gray)
+        if marker_ids is None or len(marker_ids) == 0:
+            return marker_corners, marker_ids, None, None
+        count, corners, ids = cv2.aruco.interpolateCornersCharuco(
+            marker_corners, marker_ids, gray, self.board
+        )
+        if corners is None or ids is None or int(count or 0) == 0:
+            return marker_corners, marker_ids, None, None
+        return marker_corners, marker_ids, corners, ids
 
     def add_frame(self, frame: np.ndarray) -> int:
         """Detect and retain a useful ChArUco observation from one frame.
@@ -170,21 +203,10 @@ class CharucoCalibrationSession:
                 "use one fixed camera resolution per calibration."
             )
 
-        gray = (
-            cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            if frame.ndim == 3
-            else frame
-        )
-        detector = cv2.aruco.ArucoDetector(self.dictionary)
-        marker_corners, marker_ids, _rejected = detector.detectMarkers(gray)
-        if marker_ids is None or len(marker_ids) == 0:
-            return 0
-
-        count, corners, ids = cv2.aruco.interpolateCornersCharuco(
-            marker_corners, marker_ids, gray, self.board
-        )
-        if corners is None or ids is None or int(count) < self.minimum_corners:
-            return int(count or 0)
+        _marker_corners, _marker_ids, corners, ids = self.detect_frame(frame)
+        count = 0 if corners is None or ids is None else len(ids)
+        if corners is None or ids is None or count < self.minimum_corners:
+            return count
 
         self._image_size = size
         self._all_corners.append(corners)
@@ -204,16 +226,32 @@ class CharucoCalibrationSession:
                 "Collect at least 5 valid board views before calibration."
             )
         assert self._image_size is not None
-        error, matrix, distortion, _rvecs, _tvecs = (
-            cv2.aruco.calibrateCameraCharuco(
-                self._all_corners,
-                self._all_ids,
-                self.board,
-                self._image_size,
-                None,
-                None,
+        if hasattr(self.board, "matchImagePoints"):
+            object_points = []
+            image_points = []
+            for corners, ids in zip(self._all_corners, self._all_ids, strict=True):
+                objects, images = self.board.matchImagePoints(corners, ids)
+                if objects is not None and images is not None and len(objects) >= 4:
+                    object_points.append(np.asarray(objects, dtype=np.float32))
+                    image_points.append(np.asarray(images, dtype=np.float32))
+            if len(object_points) < 5:
+                raise RuntimeError(
+                    "Not enough matched ChArUco points to calibrate. Capture more varied board views."
+                )
+            error, matrix, distortion, _rvecs, _tvecs = cv2.calibrateCamera(
+                object_points, image_points, self._image_size, None, None
             )
-        )
+        else:
+            error, matrix, distortion, _rvecs, _tvecs = (
+                cv2.aruco.calibrateCameraCharuco(
+                    self._all_corners,
+                    self._all_ids,
+                    self.board,
+                    self._image_size,
+                    None,
+                    None,
+                )
+            )
         return CameraIntrinsics(
             image_width=self._image_size[0],
             image_height=self._image_size[1],
