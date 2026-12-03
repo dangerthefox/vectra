@@ -43,6 +43,12 @@ Vectra exposes five selectable pose engines in the Inspector. Select the engine 
 
 For MediaPipe and YOLO, install optional dependencies into the same Python environment used to launch Vectra. For OpenPose, set `OPENPOSE_ROOT`, `OPENPOSE_PYTHON_PATH` and/or `OPENPOSE_MODEL_FOLDER` if the build uses non-default paths.
 
+For the DirectML path, export a fixed-size ONNX pose model from Ultralytics first (run this in the model environment):
+
+    python -c "from ultralytics import YOLO; YOLO('yolo11n-pose.pt').export(format='onnx', imgsz=640, opset=17, simplify=False, dynamic=False)"
+
+Then select **YOLO Pose (ONNX / DirectML)** in the Inspector, choose the resulting `.onnx` file, and select the DirectML adapter index. DirectML adapter numbering is not guaranteed to match Windows' displayed GPU numbering; use Task Manager's GPU Engine graph to confirm which physical GPU is active. The app reports the ONNX Runtime provider and per-camera-set inference time in the tracking monitor. If DirectML cannot initialize and CPU fallback is enabled, ONNX Runtime will retry on CPU.
+
 Official setup references:
 - [OpenPose Windows installation](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/installation/0_index.md)
 - [OpenPose Python API and BUILD_PYTHON instructions](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/03_python_api.md)
