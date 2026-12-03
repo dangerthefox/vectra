@@ -54,7 +54,10 @@ class CharucoBoardConfig:
             raise ValueError("margin_pixels cannot be negative.")
         board = self.create_board()
         return board.generateImage(
-            (self.squares_x * pixels_per_square, self.squares_y * pixels_per_square),
+            (
+                self.squares_x * pixels_per_square + 2 * margin_pixels,
+                self.squares_y * pixels_per_square + 2 * margin_pixels,
+            ),
             marginSize=margin_pixels,
             borderBits=1,
         )
