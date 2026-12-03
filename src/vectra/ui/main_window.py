@@ -98,10 +98,6 @@ class MainWindow(QMainWindow):
         self._network_by_url: dict[str, NetworkCameraProfile] = {}
         self._camera_empty: QLabel | None = None
         self.runtime = DemoTrackingRuntime()
-        self._session_timer = QTimer(self)
-        self._session_timer.setInterval(33)
-        self._session_timer.timeout.connect(self._tracking_tick)
-        self._session_started = False
         self._record_path = None
         self._pose_worker: PoseTrackingWorker | None = None
         self._live_pose_sources: list[int | str] = []
@@ -387,8 +383,6 @@ class MainWindow(QMainWindow):
         if len(engine.projections)<2:
             QMessageBox.warning(self,"Not enough cameras","At least two calibrated cameras are required.")
             return
-        if self._session_started:
-            self._toggle_tracking()
         try:
             from vectra.osc.streamer import OSCStreamer
             self.runtime.osc=OSCStreamer(self.osc_host.text().strip() or "127.0.0.1",self.osc_port.value())
@@ -445,38 +439,6 @@ class MainWindow(QMainWindow):
             self.live_pose_button.setText("Load Calibration & Start Live Pose")
             self.session_label.setText("●  IDLE")
 
-    def _toggle_tracking(self) -> None:
-        if self._session_started:
-            self._session_timer.stop()
-            self._session_started = False
-            self.start_button.setText("Start Demo Tracking")
-            self.session_label.setText("●  IDLE")
-            self.statusBar().showMessage("Demo tracking stopped")
-            return
-        try:
-            from vectra.osc.streamer import OSCStreamer
-            self.runtime.osc = OSCStreamer(self.osc_host.text().strip() or "127.0.0.1", self.osc_port.value())
-            self.runtime.osc.enabled = self.osc_enabled.isChecked()
-        except (ValueError, OSError) as error:
-            QMessageBox.warning(self, "OSC configuration", str(error))
-            return
-        self.runtime.started = time.monotonic()
-        self._session_started = True
-        self.start_button.setText("Stop Tracking")
-        self.session_label.setText("●  TRACKING · DEMO")
-        self._session_timer.start()
-        self.statusBar().showMessage("Synthetic tracking active · no camera or model required")
-
-    def _tracking_tick(self) -> None:
-        joints = self.runtime.update()
-        self.viewport_widget.set_skeleton(joints)
-        if self.runtime.osc.enabled:
-            self.statusBar().showMessage(
-                f"Demo tracking · {self.runtime.frames} frames · {self.runtime.osc.packet_count} OSC packets"
-            )
-        else:
-            self.statusBar().showMessage(f"Demo tracking · {self.runtime.frames} frames · OSC disabled")
-
     def _toggle_recording(self, recording: bool) -> None:
         if recording:
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -524,8 +486,6 @@ class MainWindow(QMainWindow):
         if not self._playback_frames:
             QMessageBox.information(self,"Empty take","This file contains no recorded motion frames.")
             return
-        if self._session_started:
-            self._toggle_tracking()
         self._playback_timer.start()
         self.play_button.setText("Ⅱ")
 
@@ -1085,7 +1045,6 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
-        self._session_timer.stop()
         self._playback_timer.stop()
         if self._pose_worker is not None:
             self._pose_worker.stop()
