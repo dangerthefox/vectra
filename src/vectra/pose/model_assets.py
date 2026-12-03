@@ -106,6 +106,20 @@ def ensure_mediapipe_full(destination: str | Path) -> Path:
     )
 
 
+
+RTMPOSE_M_URL = (
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/"
+    "rtmpose-m_simcc-coco_pt-aic-coco_420e-256x192-d8dd5ca4_20230127.pth"
+)
+
+
+def ensure_rtmpose_m(models_dir: str | Path) -> Path:
+    return download_model(
+        RTMPOSE_M_URL,
+        Path(models_dir) / "rtmpose-m_coco-256x192.pth",
+        min_bytes=20 * 1024 * 1024,
+    )
+
 def ensure_yolo11n_pose(destination: str | Path) -> Path:
     return download_model(
         YOLO11N_POSE_URL,
