@@ -34,14 +34,14 @@ Install optional YOLO pose inference when ready:
 ## Current workspace
 
 - Project explorer and workspace navigation
-- Connected-camera workspace with local device discovery and threaded live previews
+- Camera workspace with local USB/UVC discovery, RTSP/RTSPS and HTTP(S) network stream previews
 - ChArUco board configuration, observation collection, and intrinsic calibration solver\n- Printable ChArUco board image generation\n- Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Central 3D viewport foundation
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
 - Structured logging and initial automated tests
 
-Camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed; capture runs on a background Qt thread and can be stopped independently. Network stream configuration, synchronization, and detachable windows remain future camera milestones.
+Local camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed. Use **Add Network Camera** to enter an RTSP, RTSPS, HTTP, or HTTPS stream URL; network streams use the same background preview worker and can be stopped independently. Stream URLs are kept in the current workspace only and are not yet saved into project files. Multi-camera timestamp synchronization, reconnect handling, and detachable windows remain future camera milestones.
 
 ## Planned subsystems
 
