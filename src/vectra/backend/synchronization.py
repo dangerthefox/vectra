@@ -1,8 +1,4 @@
-"""Timestamp-aware multi-camera frame pairing.
-
-Frames are paired by capture time rather than arrival order. The synchronizer is
-independent of Qt and can be tested with deterministic timestamps.
-"""
+"""Timestamp-aware multi-camera frame pairing with explicit drop diagnostics."""
 from __future__ import annotations
 
 from collections import deque
@@ -19,7 +15,7 @@ class FramePacket:
 
 
 class FrameSynchronizer:
-    """Keep bounded per-camera queues and emit the closest complete frame set."""
+    """Keep bounded per-camera queues and emit closest complete frame sets."""
 
     def __init__(
         self,
@@ -37,8 +33,14 @@ class FrameSynchronizer:
         self.camera_ids = ids
         self.max_skew_ns = int(max_skew_ms * 1_000_000)
         self.max_age_ns = int(max_age_ms * 1_000_000)
-        self._queues = {camera_id: deque(maxlen=max_queue) for camera_id in ids}
+        self.max_queue = int(max_queue)
+        self._queues = {camera_id: deque() for camera_id in ids}
         self._last_sequence = {camera_id: -1 for camera_id in ids}
+        self._dropped_overflow = {camera_id: 0 for camera_id in ids}
+        self._dropped_stale = {camera_id: 0 for camera_id in ids}
+        self._ignored_out_of_order = {camera_id: 0 for camera_id in ids}
+        self._dropped_skew = 0
+        self._paired_sets = 0
 
     def push(self, packet: FramePacket) -> None:
         if packet.camera_id not in self._queues:
@@ -46,42 +48,63 @@ class FrameSynchronizer:
         if packet.timestamp_ns < 0 or packet.sequence < 0:
             raise ValueError("Frame timestamp and sequence must be non-negative.")
         if packet.sequence <= self._last_sequence[packet.camera_id]:
+            self._ignored_out_of_order[packet.camera_id] += 1
             return
         self._last_sequence[packet.camera_id] = packet.sequence
-        self._queues[packet.camera_id].append(packet)
+        queue = self._queues[packet.camera_id]
+        if len(queue) >= self.max_queue:
+            queue.popleft()
+            self._dropped_overflow[packet.camera_id] += 1
+        queue.append(packet)
 
     def pop_synchronized(self, now_ns: int) -> dict[str, FramePacket] | None:
         """Return a complete, low-skew set, dropping stale packets as needed."""
-        for queue in self._queues.values():
+        for camera_id, queue in self._queues.items():
             while queue and now_ns - queue[0].timestamp_ns > self.max_age_ns:
                 queue.popleft()
+                self._dropped_stale[camera_id] += 1
         if any(not queue for queue in self._queues.values()):
             return None
 
-        # Anchor on the newest packet from the slowest/latest stream, then choose
-        # the nearest packet from every other camera.
+        # Anchor on the newest packet from the latest stream, then select the
+        # nearest timestamp in every other queue. No packet is reused.
         anchor = max(queue[-1].timestamp_ns for queue in self._queues.values())
         chosen: dict[str, FramePacket] = {}
         for camera_id, queue in self._queues.items():
-            packet = min(queue, key=lambda item: abs(item.timestamp_ns - anchor))
-            chosen[camera_id] = packet
+            chosen[camera_id] = min(
+                queue, key=lambda item: abs(item.timestamp_ns - anchor)
+            )
         timestamps = [packet.timestamp_ns for packet in chosen.values()]
         if max(timestamps) - min(timestamps) > self.max_skew_ns:
-            # Discard packets that cannot participate in a future match.
             oldest = min(timestamps)
             for queue in self._queues.values():
                 while queue and queue[0].timestamp_ns <= oldest:
                     queue.popleft()
+                    self._dropped_skew += 1
             return None
 
-        # Consume through the selected packet so old frames cannot be reused.
         for camera_id, packet in chosen.items():
             queue = self._queues[camera_id]
             while queue:
                 current = queue.popleft()
                 if current.sequence == packet.sequence:
                     break
+        self._paired_sets += 1
         return chosen
 
     def stats(self) -> dict[str, int]:
+        """Current queued frame counts, retained for existing callers."""
         return {camera_id: len(queue) for camera_id, queue in self._queues.items()}
+
+    def diagnostics(self) -> dict:
+        """Cumulative frame-pairing counters suitable for the live debug monitor."""
+        return {
+            "queued": self.stats(),
+            "dropped_overflow": dict(self._dropped_overflow),
+            "dropped_stale": dict(self._dropped_stale),
+            "ignored_out_of_order": dict(self._ignored_out_of_order),
+            "dropped_skew": self._dropped_skew,
+            "paired_sets": self._paired_sets,
+            "max_skew_ms": self.max_skew_ns / 1_000_000,
+            "max_age_ms": self.max_age_ns / 1_000_000,
+        }
