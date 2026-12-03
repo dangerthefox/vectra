@@ -100,15 +100,16 @@ OPENPOSE_BODY25_MIRROR_URL = (
 def ensure_openpose_body25(model_folder: str | Path) -> Path:
     destination = Path(model_folder) / "pose/body_25/pose_iter_584000.caffemodel"
     errors: list[str] = []
-    # Prefer the checksum-verified mirror because the historical SNU host can
-    # intermittently return HTTP 502. Retain the upstream URL as a fallback.
+    # The mirror's actual BODY_25 file is 104,715,850 bytes, slightly below
+    # 100 MiB. Keep a conservative floor, then rely on SHA-256 for integrity.
+    # Retain upstream as a fallback because the historical SNU host can return 502.
     for url in (OPENPOSE_BODY25_MIRROR_URL, OPENPOSE_BODY25_URL):
         try:
             return download_model(
                 url,
                 destination,
                 sha256=OPENPOSE_BODY25_SHA256,
-                min_bytes=100 * 1024 * 1024,
+                min_bytes=100_000_000,
             )
         except RuntimeError as error:
             errors.append(str(error))
