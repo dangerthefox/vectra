@@ -71,7 +71,7 @@ class CalibrationProfile:
         cameras: dict[str, CameraCalibration] = {}
         for camera_id, camera_data in data["cameras"].items():
             cameras[camera_id] = CameraCalibration(
-                intrinsics=CameraIntrinsics(**camera_data["intrinsics"]),
+                intrinsics=CameraIntrinsics.from_dict(camera_data["intrinsics"]),
                 rotation_matrix=camera_data.get("rotation_matrix"),
                 translation_vector=camera_data.get("translation_vector"),
             )
