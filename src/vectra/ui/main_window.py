@@ -2,6 +2,7 @@
 
 import ssl
 import time
+from pathlib import Path
 from datetime import datetime
 
 from PySide6.QtCore import QTimer, Qt, QUrl
@@ -79,6 +80,7 @@ class MainWindow(QMainWindow):
         self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
         self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
         self._camera_popouts: dict[int | str, CameraPopoutWindow] = {}
+        self._recorded_clips: dict[str, str] = {}
         self.project_camera_list: QListWidget | None = None
         self._camera_layout: QVBoxLayout | None = None
         self.network_store = NetworkCameraStore(config.config_dir / "network_cameras.json")
@@ -180,6 +182,9 @@ class MainWindow(QMainWindow):
         network_button = QPushButton("Add Network Camera")
         network_button.clicked.connect(self._add_network_camera)
         layout.addWidget(network_button)
+        clip_button = QPushButton("Open Recorded Clip")
+        clip_button.clicked.connect(self._open_recorded_clip)
+        layout.addWidget(clip_button)
         layout.addWidget(
             muted("Supports RTSP / RTSP-over-TLS and HTTP(S) camera stream URLs.")
         )
@@ -502,6 +507,22 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
+    def _open_recorded_clip(self) -> None:
+        selected,_=QFileDialog.getOpenFileName(
+            self,"Open recorded camera clip",str(config.recordings_dir),
+            "Video files (*.mp4 *.mkv *.avi *.mov *.m4v *.webm);;All files (*.*)"
+        )
+        if not selected:
+            return
+        path=str(Path(selected).resolve())
+        if path in self._recorded_clips:
+            self.statusBar().showMessage("That clip is already in the camera list")
+            return
+        name=Path(path).name
+        self._recorded_clips[path]=name
+        self._add_camera_card(path,path,name,"Recorded video clip")
+        self.statusBar().showMessage(f"Added recorded clip · {name}")
+
     def _project_camera_activated(self, item) -> None:
         source = item.data(Qt.ItemDataRole.UserRole)
         if source is not None:
@@ -522,7 +543,9 @@ class MainWindow(QMainWindow):
             else:
                 source = str(key).removeprefix("network:")
                 profile = self._network_by_url.get(source)
-                title = profile.name if profile else "Network Camera"
+                title = profile.name if profile else (
+                    f"Recorded Clip · {Path(source).name}" if "://" not in source else "Network Camera"
+                )
             item = QListWidgetItem(title)
             item.setData(Qt.ItemDataRole.UserRole, source)
             item.setToolTip("Double-click to start or stop its preview")
@@ -600,6 +623,8 @@ class MainWindow(QMainWindow):
             self._add_camera_card(
                 f"network:{profile.url}", profile.url, profile.name, "Saved network camera"
             )
+        for clip_path, clip_name in self._recorded_clips.items():
+            self._add_camera_card(clip_path, clip_path, clip_name, "Recorded video clip")
         self.statusBar().showMessage(
             f"Camera scan complete · {len(devices)} local device(s) · "
             f"{len(self._network_profiles)} saved network camera(s)"
@@ -616,9 +641,11 @@ class MainWindow(QMainWindow):
             return
         _card, preview, toggle = card_data
         profile = self._network_by_url.get(source) if isinstance(source, str) else None
+        is_clip = isinstance(source, str) and "://" not in source
         worker = CameraPreviewWorker(
             source, self,
             sha256_fingerprint=profile.sha256_fingerprint if profile else None,
+            reconnect=not is_clip,
         )
         worker.frame_ready.connect(
             lambda image, target=preview, selected=source: self._show_frame(target, image, selected)
