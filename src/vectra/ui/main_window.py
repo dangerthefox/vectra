@@ -803,7 +803,9 @@ class MainWindow(QMainWindow):
 
     def _live_pose_finished(self) -> None:
         self._disconnect_tracking_packet_sources()
-        if self._pose_worker is not None and not self._pose_worker.isRunning():
+        if self._pose_worker is not None:
+            # finished is emitted from the worker thread; wait briefly for Qt's
+            # final thread cleanup before releasing the QThread wrapper.
             self._pose_worker.wait()
             self._pose_worker = None
             self._tracking_state = "Idle"
