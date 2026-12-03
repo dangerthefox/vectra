@@ -1,17 +1,25 @@
 """MMPose RTMPose inferencer adapter normalized to COCO-17 pixels."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from vectra.pose.estimator import PoseResult
+from vectra.pose.model_assets import ensure_rtmpose_m
 
 
 class RTMPoseEstimator:
     name = "RTMPose (MMPose)"
 
-    def __init__(self, model: str = "rtmpose-m_8xb256-420e_coco-256x192",
-                 confidence_threshold: float = 0.2) -> None:
+    def __init__(
+        self,
+        model: str = "rtmpose-m_8xb256-420e_coco-256x192",
+        models_dir: str | Path = "models",
+        confidence_threshold: float = 0.2,
+    ) -> None:
         self.model = model
+        self.models_dir = Path(models_dir).expanduser()
         self.confidence_threshold = float(confidence_threshold)
         self._inferencer = None
 
@@ -25,7 +33,10 @@ class RTMPoseEstimator:
                 "MMPose package in this Python environment."
             ) from error
         try:
-            self._inferencer = MMPoseInferencer(pose2d=self.model)
+            checkpoint = ensure_rtmpose_m(self.models_dir)
+            self._inferencer = MMPoseInferencer(
+                pose2d=self.model, pose2d_weights=str(checkpoint)
+            )
         except Exception as error:
             raise RuntimeError(
                 f"Could not initialize RTMPose model '{self.model}': {error}"
