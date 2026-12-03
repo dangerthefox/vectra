@@ -35,7 +35,7 @@ Install optional YOLO pose inference when ready:
 
 - Project explorer and workspace navigation
 - Connected-camera workspace with local device discovery and threaded live previews
-- ChArUco board configuration, observation collection, and intrinsic calibration solver\n- Printable ChArUco board image generation\n- Versioned JSON calibration profiles with atomic save/load and optional camera extrinsics
+- ChArUco board configuration, observation collection, and intrinsic calibration solver\n- Printable ChArUco board image generation\n- Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Central 3D viewport foundation
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
@@ -46,7 +46,7 @@ Camera discovery uses OpenCV and may take a few seconds while checking device in
 ## Planned subsystems
 
 1. Camera capture, synchronization, reconnection, and pop-out views
-2. Guided ChArUco calibration UI and synchronized multi-camera extrinsics (profile persistence and board generation started)
+2. Guided ChArUco calibration UI and synchronized multi-camera extrinsics
 3. Per-camera 2D pose inference and person selection
 4. Confidence-weighted multi-view triangulation and 3D skeleton solving
 5. Filtering, anatomical constraints, floor alignment, and optional IMU fusion
