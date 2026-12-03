@@ -175,7 +175,17 @@ class CharucoCalibrationSession:
             corners, ids, marker_corners, marker_ids = (
                 self._charuco_detector.detectBoard(gray)
             )
-            return ([] if marker_corners is None else marker_corners), marker_ids, corners, ids
+            if corners is not None and ids is not None:
+                corner_total = np.asarray(corners).reshape(-1, 2).shape[0]
+                id_total = np.asarray(ids).reshape(-1).shape[0]
+                if corner_total != id_total or corner_total == 0:
+                    corners, ids = None, None
+            return (
+                [] if marker_corners is None else marker_corners,
+                marker_ids,
+                corners,
+                ids,
+            )
 
         marker_corners, marker_ids, _rejected = self._marker_detector.detectMarkers(gray)
         if marker_ids is None or len(marker_ids) == 0:
