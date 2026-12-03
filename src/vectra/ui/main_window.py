@@ -43,7 +43,7 @@ from vectra.cameras.preview import CameraPreviewWorker
 from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
-from vectra.ui.viewport import SkeletonViewport
+from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
 
@@ -198,7 +198,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(QLabel("Perspective"))
         layout.addLayout(toolbar)
 
-        self.viewport_widget = SkeletonViewport()
+        self.viewport_widget = create_viewport()
         layout.addWidget(self.viewport_widget, 1)
 
         timeline, timeline_layout = make_panel("Timeline · Take")
