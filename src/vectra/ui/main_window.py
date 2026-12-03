@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QSlider,
     QSizePolicy,
     QSplitter,
     QVBoxLayout,
@@ -95,6 +97,11 @@ class MainWindow(QMainWindow):
         self._session_timer.timeout.connect(self._tracking_tick)
         self._session_started = False
         self._record_path = None
+        self._playback_frames = []
+        self._playback_index = 0
+        self._playback_timer = QTimer(self)
+        self._playback_timer.setInterval(33)
+        self._playback_timer.timeout.connect(self._playback_tick)
         self._build_workspace()
         for profile in self._network_profiles:
             self._add_camera_card(
@@ -189,20 +196,25 @@ class MainWindow(QMainWindow):
         self.viewport_widget = SkeletonViewport()
         layout.addWidget(self.viewport_widget, 1)
 
-        timeline, timeline_layout = make_panel("Timeline · Take 001")
-        timeline_layout.addWidget(
-            muted(
-                "00:00:00.000     ─────────────────────────────────────"
-                "     00:00:10.000"
-            )
-        )
+        timeline, timeline_layout = make_panel("Timeline · Take")
+        self.timeline_slider = QSlider(Qt.Orientation.Horizontal)
+        self.timeline_slider.setRange(0,0)
+        self.timeline_slider.valueChanged.connect(self._seek_playback)
+        timeline_layout.addWidget(self.timeline_slider)
         controls = QHBoxLayout()
-        for text in ("⏮", "▶", "⏭", "● Record", "Loop"):
-            button = QPushButton(text)
-            button.setEnabled(False)
-            controls.addWidget(button)
+        rewind = QPushButton("⏮")
+        rewind.clicked.connect(self._rewind_playback)
+        controls.addWidget(rewind)
+        self.play_button = QPushButton("▶")
+        self.play_button.clicked.connect(self._toggle_playback)
+        controls.addWidget(self.play_button)
+        forward = QPushButton("⏭")
+        forward.clicked.connect(self._step_playback)
+        controls.addWidget(forward)
         controls.addStretch(1)
-        controls.addWidget(muted("FPS: —   LATENCY: —"))
+        self.loop_playback = QCheckBox("Loop")
+        controls.addWidget(self.loop_playback)
+        controls.addWidget(muted("Recorded takes · JSONL / CSV"))
         timeline_layout.addLayout(controls)
         layout.addWidget(timeline)
         return panel
@@ -319,6 +331,66 @@ class MainWindow(QMainWindow):
                 except (OSError, ValueError) as error:
                     QMessageBox.warning(self, "CSV export failed", str(error))
                 self.statusBar().showMessage(f"Take saved · {path}")
+                from vectra.recording.recorder import load_take
+                self._playback_frames = load_take(path)
+                self._playback_index = 0
+                self.timeline_slider.setRange(0, max(0, len(self._playback_frames)-1))
+                self.timeline_slider.setValue(0)
+
+    def _toggle_playback(self) -> None:
+        if self._playback_timer.isActive():
+            self._playback_timer.stop()
+            self.play_button.setText("▶")
+            return
+        if not self._playback_frames:
+            selected,_=QFileDialog.getOpenFileName(self,"Open recorded take",str(config.recordings_dir),"Vectra takes (*.jsonl)")
+            if not selected:
+                return
+            from vectra.recording.recorder import load_take
+            try:
+                self._playback_frames=load_take(selected)
+            except (OSError,ValueError) as error:
+                QMessageBox.warning(self,"Could not load take",str(error))
+                return
+            self._playback_index=0
+            self.timeline_slider.setRange(0,max(0,len(self._playback_frames)-1))
+        if not self._playback_frames:
+            QMessageBox.information(self,"Empty take","This file contains no recorded motion frames.")
+            return
+        if self._session_started:
+            self._toggle_tracking()
+        self._playback_timer.start()
+        self.play_button.setText("Ⅱ")
+
+    def _playback_tick(self) -> None:
+        if self._playback_index >= len(self._playback_frames):
+            if self.loop_playback.isChecked():
+                self._playback_index=0
+            else:
+                self._playback_timer.stop()
+                self.play_button.setText("▶")
+                return
+        frame=self._playback_frames[self._playback_index]
+        self.viewport_widget.set_skeleton(frame["joints"])
+        self.timeline_slider.blockSignals(True)
+        self.timeline_slider.setValue(self._playback_index)
+        self.timeline_slider.blockSignals(False)
+        self._playback_index += 1
+
+    def _seek_playback(self, index: int) -> None:
+        if 0 <= index < len(self._playback_frames):
+            self._playback_index=index
+            self.viewport_widget.set_skeleton(self._playback_frames[index]["joints"])
+
+    def _rewind_playback(self) -> None:
+        self._playback_timer.stop()
+        self.play_button.setText("▶")
+        self._playback_index=0
+        self._seek_playback(0)
+
+    def _step_playback(self) -> None:
+        if self._playback_frames:
+            self._seek_playback(min(self._playback_index+1,len(self._playback_frames)-1))
 
     def _configure_osc(self, enabled: bool) -> None:
         if self._session_started:
@@ -601,6 +673,7 @@ class MainWindow(QMainWindow):
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self._session_timer.stop()
+        self._playback_timer.stop()
         for window in tuple(self._camera_popouts.values()):
             window.close()
         self._camera_popouts.clear()
