@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vectra-mocap"
+version = "0.1.0"
+description = "Real-time multi-camera 3D full-body motion capture and VR tracking studio"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [{ name = "Vectra Contributors" }]
+dependencies = [
+  "numpy>=2.1",
+  "opencv-contrib-python>=4.10",
+  "PySide6>=6.8",
+  "pyqtgraph>=0.13.7",
+  "qasync>=0.27",
+  "python-osc>=1.9",
+  "scipy>=1.14",
+  "pydantic>=2.9",
+  "platformdirs>=4.3",
+  "loguru>=0.7",
+]
+
+[project.optional-dependencies]
+pose = ["ultralytics>=8.3"]
+dev = ["pytest>=8.3", "pytest-qt>=4.4", "pytest-cov>=5.0", "ruff>=0.8", "mypy>=1.13"]
+
+[project.scripts]
+vectra = "vectra.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vectra"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
