@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from vectra.config import config
 from vectra.pose.model_assets import (
-    ensure_mediapipe_full, ensure_openpose_body25, ensure_rtmpose_m,
+    ensure_mediapipe_full, ensure_openpose_body25,
     ensure_yolo11n_pose,
 )
 
@@ -98,10 +98,6 @@ class PoseModelManagerDialog(QDialog):
             "Downloads the official .task model. Install the mediapipe optional dependency to run it.",
         )
         self._add_row(
-            self.rows_layout, "RTMPose-M COCO", "rtmpose",
-            "Checkpoint only. Compatible PyTorch, MMCV and MMPose packages are separate prerequisites.",
-        )
-        self._add_row(
             self.rows_layout, "Ultralytics YOLO11n Pose", "yolo",
             "Downloads the .pt weights. Install Vectra's pose optional dependencies to run it.",
         )
@@ -148,8 +144,6 @@ class PoseModelManagerDialog(QDialog):
             return self.openpose_root / "models/pose/body_25/pose_iter_584000.caffemodel"
         if key == "mediapipe":
             return self.mediapipe_model
-        if key == "rtmpose":
-            return config.models_dir / "rtmpose-m_coco-256x192.pth"
         if key == "yolo":
             return self.yolo_model
         return self.directml_model
@@ -169,8 +163,6 @@ class PoseModelManagerDialog(QDialog):
             return lambda: ensure_openpose_body25(self.openpose_root / "models")
         if key == "mediapipe":
             return lambda: ensure_mediapipe_full(self.mediapipe_model)
-        if key == "rtmpose":
-            return lambda: ensure_rtmpose_m(config.models_dir)
         if key == "yolo":
             return lambda: ensure_yolo11n_pose(self.yolo_model)
 
@@ -199,7 +191,7 @@ class PoseModelManagerDialog(QDialog):
         return prepare_directml
 
     def _download_all(self, _checked: bool = False) -> None:
-        self._start("openpose", sequence=["openpose", "mediapipe", "rtmpose", "yolo", "directml"])
+        self._start("openpose", sequence=["openpose", "mediapipe", "yolo", "directml"])
 
     def _start(self, key: str, sequence: list[str] | None = None) -> None:
         if self._worker_active:
