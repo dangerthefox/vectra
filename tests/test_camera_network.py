@@ -55,9 +55,9 @@ def test_https_profile_accepts_and_normalizes_sha256(fingerprint: str) -> None:
     assert profile.sha256_fingerprint == "aa" * 32
 
 
-def test_https_profile_requires_sha256_fingerprint() -> None:
-    with pytest.raises(ValueError, match="fingerprint"):
-        NetworkCameraProfile.create("Secure camera", "https://camera.local/mjpeg")
+def test_https_profile_can_be_created_before_pin_is_discovered() -> None:
+    profile = NetworkCameraProfile.create("Secure camera", "https://camera.local/mjpeg")
+    assert profile.sha256_fingerprint is None
 
 
 def test_rejects_invalid_sha256_fingerprint() -> None:
