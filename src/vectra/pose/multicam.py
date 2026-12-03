@@ -102,10 +102,13 @@ class MultiCameraPoseEngine:
 
         # Camera drivers and network streams can negotiate a different resolution.
         # Scale focal lengths and principal point while preserving the calibration.
-        scale = np.diag(
-            [width / calibrated_width, height / calibrated_height, 1.0]
-        )
-        matrix_for_frame = scale @ matrix
+        if min(width, height) < 16:
+            matrix_for_frame = matrix
+        else:
+            scale = np.diag(
+                [width / calibrated_width, height / calibrated_height, 1.0]
+            )
+            matrix_for_frame = scale @ matrix
         projection = matrix_for_frame @ self.extrinsics[camera_id]
         return projection, matrix_for_frame, distortion
 
