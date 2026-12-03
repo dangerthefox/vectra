@@ -69,7 +69,7 @@ class DirectMLPoseEstimator:
                 str(self.model_path), sess_options=options, providers=providers
             )
         except Exception as error:
-            if not self.allow_cpu_fallback or providers[-1] == "CPUExecutionProvider":
+            if not self.allow_cpu_fallback or providers == ["CPUExecutionProvider"]
                 raise RuntimeError(
                     f"Could not load the ONNX pose model with providers {providers}: {error}"
                 ) from error
@@ -117,7 +117,9 @@ class DirectMLPoseEstimator:
         if prediction.ndim != 2:
             raise RuntimeError(f"Unsupported YOLO Pose ONNX output shape: {prediction.shape}")
         # Ultralytics exports [1, 56, N]; accept [1, N, 56] as well.
-        if prediction.shape[0] < prediction.shape[1] and prediction.shape[0] >= 56:
+        if prediction.shape[0] >= 56 and (
+            prediction.shape[1] < 56 or prediction.shape[0] < prediction.shape[1]
+        ):
             prediction = prediction.T
         if prediction.shape[1] < 56:
             raise RuntimeError(
