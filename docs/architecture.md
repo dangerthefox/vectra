@@ -26,4 +26,4 @@
 
 ## Implementation sequence
 
-The initial commit establishes application packaging, configuration, logging, a dark Qt workspace, and safe local-camera discovery. Subsequent milestones should add one independently testable subsystem at a time, with unit tests for geometry and coordinate transforms before enabling live tracker output.
+The initial foundation establishes application packaging, configuration, logging, a dark Qt workspace, and local-camera discovery. The camera workspace now supports background-thread live previews. The calibration package provides ChArUco board configuration, per-frame corner collection, intrinsic solving, and JSON-serializable camera profiles. Next, add board generation and a guided calibration UI, then multi-camera extrinsics and profile persistence. Keep each subsystem independently testable, with geometry and coordinate-transform tests before enabling live tracker output.
