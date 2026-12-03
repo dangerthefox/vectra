@@ -45,11 +45,13 @@ from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
 from vectra.pose.multicam import MultiCameraPoseEngine
+from vectra.pose.estimator import PoseEstimator
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
 from vectra.ui.extrinsics_dialog import ExtrinsicsWizardDialog
+from vectra.ui.model_manager import PoseModelManagerDialog
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -105,6 +107,8 @@ class MainWindow(QMainWindow):
         self._record_path = None
         self._pose_worker: PoseTrackingWorker | None = None
         self._live_pose_sources: list[int | str] = []
+        default_model = config.models_dir / "yolo11n-pose.pt"
+        self._selected_pose_model = str(default_model) if default_model.is_file() else "yolo11n-pose.pt"
         self._playback_frames = []
         self._playback_index = 0
         self._playback_timer = QTimer(self)
@@ -250,6 +254,9 @@ class MainWindow(QMainWindow):
         extrinsics_button = QPushButton("Multi-Camera Extrinsics Wizard")
         extrinsics_button.clicked.connect(self._open_extrinsics_wizard)
         layout.addWidget(extrinsics_button)
+        model_button = QPushButton("Pose Model Manager · Download YOLO")
+        model_button.clicked.connect(self._open_pose_model_manager)
+        layout.addWidget(model_button)
         self.live_pose_button = QPushButton("Load Calibration & Start Live Pose")
         self.live_pose_button.clicked.connect(self._toggle_live_pose)
         layout.addWidget(self.live_pose_button)
@@ -359,7 +366,7 @@ class MainWindow(QMainWindow):
             return
         try:
             profile=load_profile(selected)
-            engine=MultiCameraPoseEngine(profile)
+            engine=MultiCameraPoseEngine(profile, estimator=PoseEstimator(model=self._selected_pose_model))
         except (OSError,ValueError,KeyError,RuntimeError) as error:
             QMessageBox.warning(self,"Calibration could not be loaded",str(error))
             return
@@ -654,6 +661,59 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
+    def _open_pose_model_manager(self) -> None:
+        dialog = PoseModelManagerDialog(config.models_dir, self._selected_pose_model, self)
+        dialog.model_selected.connect(self._select_pose_model)
+        dialog.exec()
+
+    def _select_pose_model(self, path: str) -> None:
+        self._selected_pose_model = path
+        self.statusBar().showMessage(f"Pose model selected · {Path(path).name}")
+
+    def _remove_camera(self, source: int | str) -> None:
+        """Remove a camera/clip from this workspace and persisted network list."""
+        card_key = source if isinstance(source, int) else (
+            source if source in self._recorded_clips else f"network:{source}"
+        )
+        if card_key not in self._camera_cards:
+            return
+        card, _preview, _toggle = self._camera_cards[card_key]
+        title = card.findChild(QLabel)
+        name = title.text() if title is not None else str(source)
+        answer = QMessageBox.question(
+            self, "Remove device", f"Remove '{name}' from this project?",
+            QMessageBox.StandardButton.Remove | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Remove:
+            return
+        if self._pose_worker is not None and source in self._live_pose_sources:
+            self._toggle_live_pose()
+        self._stop_preview(source)
+        popout = self._camera_popouts.pop(source, None)
+        if popout is not None:
+            popout.close()
+        if isinstance(source, int):
+            self.camera_manager.close_device(source)
+        elif source in self._recorded_clips:
+            self._recorded_clips.pop(source, None)
+        else:
+            self._network_profiles = [item for item in self._network_profiles if item.url != source]
+            self._network_by_url.pop(source, None)
+            try:
+                self.network_store.save(self._network_profiles)
+            except OSError as error:
+                QMessageBox.warning(self, "Camera list could not be saved", str(error))
+        self._camera_cards.pop(card_key, None)
+        self._camera_layout.removeWidget(card)
+        card.deleteLater()
+        if not self._camera_cards:
+            self._camera_empty = muted("No cameras in this project. Scan for devices or add a network camera.")
+            self._camera_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._camera_layout.insertWidget(0, self._camera_empty)
+        self._refresh_project_camera_list()
+        self.statusBar().showMessage(f"Removed device · {name}")
+
     def _open_recorded_clip(self) -> None:
         selected,_=QFileDialog.getOpenFileName(
             self,"Open recorded camera clip",str(config.recordings_dir),
@@ -726,6 +786,11 @@ class MainWindow(QMainWindow):
         popout = QPushButton("Pop Out")
         popout.clicked.connect(lambda _checked=False, selected=source, title=name_text: self._popout_camera(selected, title))
         actions.addWidget(popout)
+        remove = QPushButton("Remove")
+        remove.setObjectName("Danger")
+        remove.setToolTip("Remove this camera or clip from the project")
+        remove.clicked.connect(lambda _checked=False, selected=source: self._remove_camera(selected))
+        actions.addWidget(remove)
         actions.addWidget(muted(device_text))
         card_layout.addLayout(actions)
         assert self._camera_layout is not None
