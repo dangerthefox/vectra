@@ -122,12 +122,23 @@ class MainWindow(QMainWindow):
             self._openpose_root = config.models_dir / "openpose"
         self._mediapipe_model_path = config.models_dir / "pose_landmarker_full.task"
         self._yolo_model_path = config.models_dir / "yolo11n-pose.pt"
+        self._directml_model_path = config.models_dir / "yolo11n-pose.onnx"
+        self._directml_device_id = 0
         self._pose_engine_settings = config.config_dir / "pose_engine.txt"
         saved_engine = self._pose_engine_settings.read_text(encoding="utf-8").strip() if self._pose_engine_settings.is_file() else "openpose"
         self._selected_pose_engine = saved_engine if saved_engine in POSE_ENGINES else "openpose"
         saved_mp_model = config.config_dir / "mediapipe_model.txt"
         if saved_mp_model.is_file():
             self._mediapipe_model_path = Path(saved_mp_model.read_text(encoding="utf-8").strip())
+        saved_directml_model = config.config_dir / "directml_model.txt"
+        if saved_directml_model.is_file():
+            self._directml_model_path = Path(saved_directml_model.read_text(encoding="utf-8").strip())
+        saved_directml_device = config.config_dir / "directml_device_id.txt"
+        if saved_directml_device.is_file():
+            try:
+                self._directml_device_id = max(0, int(saved_directml_device.read_text(encoding="utf-8").strip()))
+            except ValueError:
+                self._directml_device_id = 0
         saved_yolo_model = config.config_dir / "yolo_model.txt"
         if saved_yolo_model.is_file():
             self._yolo_model_path = Path(saved_yolo_model.read_text(encoding="utf-8").strip())
@@ -515,6 +526,8 @@ class MainWindow(QMainWindow):
                 openpose_root=self._openpose_root,
                 mediapipe_model=self._mediapipe_model_path,
                 yolo_model=self._yolo_model_path,
+                directml_model=self._directml_model_path,
+                directml_device_id=self._directml_device_id,
             )
             engine=MultiCameraPoseEngine(profile, estimator=estimator)
             self._active_calibration_profile = profile
@@ -602,6 +615,9 @@ class MainWindow(QMainWindow):
         rejection_counts = result.get("rejection_counts", {})
         thresholds = result.get("tracking_thresholds", {})
         lines = [
+            f"POSE ENGINE: {result.get('pose_engine', POSE_ENGINES[self._selected_pose_engine])} · "
+            f"{result.get('inference_provider', 'provider unknown')} · "
+            f"{result.get('inference_ms', 0.0):.1f} ms inference",
             f"CAMERAS: {len(selected)} detected / 2 required",
             f"Selected detector IDs: {selected or 'none'}",
             f"3D COCO joints: {len(reconstructed)} / 17",
@@ -672,7 +688,8 @@ class MainWindow(QMainWindow):
         self.runtime.osc.send_skeleton(filtered, result.get("rotations", {}))
         self.runtime.frames += 1
         self.statusBar().showMessage(
-            f"Live OpenPose tracking · {len(filtered)} trackers · {len(selected)} cameras"
+            f"Live {POSE_ENGINES[self._selected_pose_engine]} tracking · "
+            f"{len(filtered)} trackers · {len(selected)} cameras"
         )
 
     def _live_pose_error(self,message: str) -> None:
@@ -1049,6 +1066,27 @@ class MainWindow(QMainWindow):
             self._yolo_model_path = Path(selected).expanduser().resolve()
             target = config.config_dir / "yolo_model.txt"
             value = str(self._yolo_model_path)
+        elif engine_id == "directml":
+            selected, _ = QFileDialog.getOpenFileName(
+                self, "Select exported YOLO Pose ONNX model", str(self._directml_model_path),
+                "ONNX model (*.onnx)"
+            )
+            if not selected:
+                return
+            self._directml_model_path = Path(selected).expanduser().resolve()
+            device_id, accepted = QInputDialog.getInt(
+                self, "DirectML adapter", "DXGI adapter index:",
+                self._directml_device_id, 0, 16, 1
+            )
+            if not accepted:
+                return
+            self._directml_device_id = device_id
+            config.config_dir.mkdir(parents=True, exist_ok=True)
+            (config.config_dir / "directml_device_id.txt").write_text(
+                str(device_id), encoding="utf-8"
+            )
+            target = config.config_dir / "directml_model.txt"
+            value = str(self._directml_model_path)
         else:
             QMessageBox.information(
                 self, "RTMPose setup",
