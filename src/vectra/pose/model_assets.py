@@ -88,12 +88,33 @@ def download_model(
         ) from error
 
 
+# Pinned Hugging Face mirror of the official BODY_25 weights. Its published
+# SHA-256 is identical to the checksum used for the upstream OpenPose asset.
+OPENPOSE_BODY25_MIRROR_URL = (
+    "https://huggingface.co/camenduru/openpose/resolve/"
+    "f4a22b0e6fa2a4a2b1e2d50bd589e8bb11ebea7c/"
+    "models/pose/body_25/pose_iter_584000.caffemodel"
+)
+
+
 def ensure_openpose_body25(model_folder: str | Path) -> Path:
-    return download_model(
-        OPENPOSE_BODY25_URL,
-        Path(model_folder) / "pose/body_25/pose_iter_584000.caffemodel",
-        sha256=OPENPOSE_BODY25_SHA256,
-        min_bytes=100 * 1024 * 1024,
+    destination = Path(model_folder) / "pose/body_25/pose_iter_584000.caffemodel"
+    errors: list[str] = []
+    # Prefer the checksum-verified mirror because the historical SNU host can
+    # intermittently return HTTP 502. Retain the upstream URL as a fallback.
+    for url in (OPENPOSE_BODY25_MIRROR_URL, OPENPOSE_BODY25_URL):
+        try:
+            return download_model(
+                url,
+                destination,
+                sha256=OPENPOSE_BODY25_SHA256,
+                min_bytes=100 * 1024 * 1024,
+            )
+        except RuntimeError as error:
+            errors.append(str(error))
+    raise RuntimeError(
+        "All BODY_25 model download sources failed. "
+        + " | ".join(errors)
     )
 
 
