@@ -50,6 +50,8 @@ class PoseModelManagerDialog(QDialog):
         self.yolo_model = Path(yolo_model)
         self.directml_model = Path(directml_model)
         self._worker: _DownloadWorker | None = None
+        self._worker_active = False
+        self._active_key: str | None = None
         self._rows: dict[str, tuple[QLabel, QPushButton]] = {}
 
         layout = QVBoxLayout(self)
@@ -171,11 +173,11 @@ class PoseModelManagerDialog(QDialog):
 
         return prepare_directml
 
-    def _download_all(self) -> None:
+    def _download_all(self, _checked: bool = False) -> None:
         self._start("openpose", sequence=["openpose", "mediapipe", "rtmpose", "yolo", "directml"])
 
     def _start(self, key: str, sequence: list[str] | None = None) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker_active:
             return
         self._sequence = list(sequence or [key])
         self._start_next()
@@ -189,6 +191,7 @@ class PoseModelManagerDialog(QDialog):
             return
 
         key = self._sequence.pop(0)
+        self._active_key = key
         label, _button = self._rows[key]
         label.setText("Downloading / preparing… this may take several minutes.")
         label.setStyleSheet("color: #facc15;")
@@ -198,25 +201,39 @@ class PoseModelManagerDialog(QDialog):
             button.setEnabled(False)
 
         self._worker = _DownloadWorker(key, self._action(key), self)
+        self._worker_active = True
         self._worker.succeeded.connect(self._on_success)
         self._worker.failed.connect(self._on_failure)
-        self._worker.finished.connect(self._worker.deleteLater)
+        self._worker.finished.connect(self._on_worker_finished)
         self._worker.start()
 
     def _on_success(self, message: str) -> None:
-        key = message.split(" ", 1)[0]
+        key = self._active_key
+        if key is None:
+            return
         label, _button = self._rows[key]
         label.setText(message)
         label.setStyleSheet("color: #86efac;")
-        self._continue_or_finish()
 
     def _on_failure(self, message: str) -> None:
-        key = message.split(" ", 1)[0]
+        key = self._active_key
+        if key is None:
+            return
         label, _button = self._rows[key]
         label.setText(message)
         label.setStyleSheet("color: #fca5a5;")
         # Keep processing the remaining entries during Download All; each row
         # retains its own error so the user can see which prerequisites failed.
+
+    def _on_worker_finished(self) -> None:
+        # QThread.finished follows its succeeded/failed signal. Drop the wrapper
+        # before scheduling C++ deletion to prevent stale Shiboken references.
+        worker = self._worker
+        self._worker = None
+        self._worker_active = False
+        self._active_key = None
+        if worker is not None:
+            worker.deleteLater()
         self._continue_or_finish()
 
     def _continue_or_finish(self) -> None:
@@ -229,7 +246,7 @@ class PoseModelManagerDialog(QDialog):
                 button.setEnabled(True)
 
     def closeEvent(self, event) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker_active:
             QMessageBox.information(
                 self, "Download in progress",
                 "Please wait for the current model download to finish before closing this window.",
