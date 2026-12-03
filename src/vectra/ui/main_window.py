@@ -292,6 +292,11 @@ class MainWindow(QMainWindow):
         self._camera_cards[key] = (card, preview, toggle)
 
     def _scan_cameras(self) -> None:
+        saved_network_sources = [
+            key.removeprefix("network:")
+            for key in self._camera_cards
+            if isinstance(key, str) and key.startswith("network:")
+        ]
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self.statusBar().showMessage("Scanning local camera devices…")
@@ -304,17 +309,24 @@ class MainWindow(QMainWindow):
             return
 
         self._clear_camera_cards()
-        if not devices:
+        if not devices and not saved_network_sources:
             assert self._camera_layout is not None
             self._camera_layout.addWidget(
                 muted(
-                    "No usable local cameras found. Check permissions and connections, "
-                    "then scan again."
+                    "No cameras found. Connect a local camera or add a network stream."
                 )
             )
         for device in devices:
             self._add_camera_card(
                 device.index, device.index, device.name, f"Device {device.index}"
+            )
+        for url in saved_network_sources:
+            parsed = urlparse(url)
+            self._add_camera_card(
+                f"network:{url}",
+                url,
+                f"Network Camera · {parsed.hostname or 'Stream'}",
+                "Network",
             )
         assert self._camera_layout is not None
         self._camera_layout.addStretch(1)
