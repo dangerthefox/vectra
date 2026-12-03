@@ -1,6 +1,7 @@
 """Main Vectra motion-capture studio workspace."""
 
 import json
+import os
 import ssl
 import time
 from pathlib import Path
@@ -53,7 +54,6 @@ from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
 from vectra.ui.extrinsics_dialog import ExtrinsicsWizardDialog
-from vectra.ui.model_manager import PoseModelManagerDialog
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -111,8 +111,14 @@ class MainWindow(QMainWindow):
         self._filter_active = False
         self._camera_connection_states: dict[int | str, str] = {}
         self._last_live_trackers = {}
-        default_model = config.models_dir / "yolo11n-pose.pt"
-        self._selected_pose_model = str(default_model) if default_model.is_file() else "yolo11n-pose.pt"
+        saved_openpose_root = config.config_dir / "openpose_root.txt"
+        configured_openpose_root = os.environ.get("OPENPOSE_ROOT")
+        if configured_openpose_root:
+            self._openpose_root = Path(configured_openpose_root).expanduser()
+        elif saved_openpose_root.is_file():
+            self._openpose_root = Path(saved_openpose_root.read_text(encoding="utf-8").strip())
+        else:
+            self._openpose_root = config.models_dir / "openpose"
         self._playback_frames = []
         self._playback_index = 0
         self._playback_timer = QTimer(self)
@@ -165,7 +171,7 @@ class MainWindow(QMainWindow):
             for camera in profile.cameras.values()
         ) if profile is not None else 0
         profile_name = profile.name if profile is not None else "None loaded"
-        model_name = Path(self._selected_pose_model).name
+        model_name = "OpenPose BODY_25"
         model_state = "Loaded" if self._pose_model_loaded else "Not loaded"
         tracked = len(self._last_live_trackers)
         self.inspector_labels["session"].setText(
@@ -322,13 +328,13 @@ class MainWindow(QMainWindow):
         extrinsics_button = QPushButton("Multi-Camera Extrinsics Wizard")
         extrinsics_button.clicked.connect(self._open_extrinsics_wizard)
         layout.addWidget(extrinsics_button)
-        model_button = QPushButton("Pose Model Manager · Download YOLO")
-        model_button.clicked.connect(self._open_pose_model_manager)
+        model_button = QPushButton("Configure OpenPose Installation")
+        model_button.clicked.connect(self._open_openpose_setup)
         layout.addWidget(model_button)
         self.start_button = QPushButton("Start Real Tracking")
         self.start_button.setObjectName("Primary")
         self.start_button.setToolTip(
-            "Run YOLO pose detection on calibrated live cameras and reconstruct a 3D skeleton."
+            "Run OpenPose BODY_25 detection on calibrated live cameras and reconstruct a 3D skeleton."
         )
         self.start_button.clicked.connect(self._toggle_live_pose)
         self.live_pose_button = self.start_button
@@ -482,7 +488,7 @@ class MainWindow(QMainWindow):
             return
         try:
             profile=load_profile(selected)
-            engine=MultiCameraPoseEngine(profile, estimator=OpenPoseEstimator(root=config.models_dir / "openpose"))
+            engine=MultiCameraPoseEngine(profile, estimator=OpenPoseEstimator(root=self._openpose_root))
             self._active_calibration_profile = profile
         except (OSError,ValueError,KeyError,RuntimeError,TypeError) as error:
             QMessageBox.warning(
@@ -966,16 +972,27 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
-    def _open_pose_model_manager(self) -> None:
-        dialog = PoseModelManagerDialog(config.models_dir, self._selected_pose_model, self)
-        dialog.model_selected.connect(self._select_pose_model)
-        dialog.exec()
-
-    def _select_pose_model(self, path: str) -> None:
-        self._selected_pose_model = path
+    def _open_openpose_setup(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Select OpenPose installation folder",
+            str(self._openpose_root),
+        )
+        if not selected:
+            return
+        root = Path(selected).expanduser().resolve()
+        try:
+            config.config_dir.mkdir(parents=True, exist_ok=True)
+            (config.config_dir / "openpose_root.txt").write_text(
+                str(root), encoding="utf-8"
+            )
+        except OSError as error:
+            QMessageBox.warning(self, "Could not save OpenPose path", str(error))
+            return
+        self._openpose_root = root
         self._pose_model_loaded = False
         self._refresh_inspector()
-        self.statusBar().showMessage(f"Pose model selected · {Path(path).name}")
+        self.statusBar().showMessage(f"OpenPose installation selected · {root}")
 
     def _remove_camera(self, source: int | str) -> None:
         """Remove a camera/clip from this workspace and persisted network list."""
