@@ -105,6 +105,12 @@ class MainWindow(QMainWindow):
         self._tracking_monitor_status: QLabel | None = None
         self._tracking_monitor_details: QTextEdit | None = None
         self._live_pose_sources: list[int | str] = []
+        self._active_calibration_profile = None
+        self._tracking_state = "Idle"
+        self._pose_model_loaded = False
+        self._filter_active = False
+        self._camera_connection_states: dict[int | str, str] = {}
+        self._last_live_trackers = {}
         default_model = config.models_dir / "yolo11n-pose.pt"
         self._selected_pose_model = str(default_model) if default_model.is_file() else "yolo11n-pose.pt"
         self._playback_frames = []
@@ -113,6 +119,7 @@ class MainWindow(QMainWindow):
         self._playback_timer.setInterval(33)
         self._playback_timer.timeout.connect(self._playback_tick)
         self._build_workspace()
+        self._refresh_inspector()
         self.statusBar().showMessage("Ready · Empty camera workspace")
 
     def _build_workspace(self) -> None:
@@ -145,6 +152,51 @@ class MainWindow(QMainWindow):
         splitter.setSizes([190, 280, 750, 280])
         root_layout.addWidget(splitter, 1)
         self.setCentralWidget(root)
+
+    def _refresh_inspector(self) -> None:
+        """Reflect live application state instead of static placeholder values."""
+        connected = sum(
+            state.startswith("Connected") for state in self._camera_connection_states.values()
+        )
+        camera_total = len(self._camera_cards)
+        profile = self._active_calibration_profile
+        calibrated = sum(
+            camera.rotation_matrix is not None and camera.translation_vector is not None
+            for camera in profile.cameras.values()
+        ) if profile is not None else 0
+        profile_name = profile.name if profile is not None else "None loaded"
+        model_name = Path(self._selected_pose_model).name
+        model_state = "Loaded" if self._pose_model_loaded else "Not loaded"
+        tracked = len(self._last_live_trackers)
+        self.inspector_labels["session"].setText(
+            f"State: {self._tracking_state} · Cameras streaming: {connected}/{camera_total}"
+        )
+        self.inspector_labels["calibration"].setText(
+            f"Cameras calibrated: {calibrated} · Profile: {profile_name}"
+        )
+        self.inspector_labels["tracking"].setText(
+            f"Pose model: {model_state} · {model_name} · Tracked persons: {tracked}"
+        )
+        self.inspector_labels["filter"].setText(
+            "One-Euro filter: Active" if self._filter_active
+            else "One-Euro filter: Waiting for reconstructed pose data"
+        )
+        osc_state = "Enabled" if self.osc_enabled.isChecked() else "Disabled"
+        self.inspector_labels["osc"].setText(
+            f"Target: {self.osc_host.text()}:{self.osc_port.value()} · {osc_state}"
+        )
+
+    def _on_camera_connection(self, source: int | str, state: str) -> None:
+        self._camera_connection_states[source] = state
+        self._refresh_inspector()
+
+    def _on_tracking_status(self, message: str) -> None:
+        if "YOLO pose model ready" in message:
+            self._pose_model_loaded = True
+        elif "Loading YOLO" in message:
+            self._pose_model_loaded = False
+        self._tracking_monitor_message(message)
+        self._refresh_inspector()
 
     def _open_setup_dialog(self) -> None:
         from vectra.ui.setup_dialog import SetupDialog
@@ -249,16 +301,19 @@ class MainWindow(QMainWindow):
 
     def _inspector_panel(self) -> QFrame:
         panel, layout = make_panel("Inspector")
+        self.inspector_labels: dict[str, QLabel] = {}
         sections = [
-            ("SESSION", "State: Idle\nMode: Not calibrated"),
-            ("CALIBRATION", "Cameras calibrated: 0\nRoom profile: None"),
-            ("TRACKING", "Pose model: Not loaded\nTracked persons: 0"),
-            ("FILTER", "One-Euro filter: Not active\nMin cutoff: 1.0 · Beta: 0.0"),
-            ("OSC OUTPUT", "Target: 127.0.0.1:9000\nTransport: Disconnected"),
+            ("SESSION", "session", "State: Idle"),
+            ("CALIBRATION", "calibration", "No calibration profile loaded"),
+            ("TRACKING", "tracking", "Pose model: Not loaded"),
+            ("FILTER", "filter", "One-Euro filter: Waiting for pose data"),
+            ("OSC OUTPUT", "osc", "Target: 127.0.0.1:9000 · Disabled"),
         ]
-        for heading, body in sections:
+        for heading, key, initial in sections:
             group, group_layout = make_panel(heading)
-            group_layout.addWidget(muted(body))
+            detail = muted(initial)
+            self.inspector_labels[key] = detail
+            group_layout.addWidget(detail)
             layout.addWidget(group)
         layout.addStretch(1)
         calibration_button = QPushButton("ArUco Calibration Wizard")
@@ -405,6 +460,11 @@ class MainWindow(QMainWindow):
             worker.stop()
             self.live_pose_button.setText("Start Real Tracking")
             self.statusBar().showMessage("Live pose tracking stopped")
+            self._tracking_state = "Idle"
+            self._pose_model_loaded = False
+            self._filter_active = False
+            self._last_live_trackers = {}
+            self._refresh_inspector()
             self._tracking_monitor_message("Tracking stopped by user.")
             return
         if len(self._camera_cards) < 2:
@@ -423,6 +483,7 @@ class MainWindow(QMainWindow):
         try:
             profile=load_profile(selected)
             engine=MultiCameraPoseEngine(profile, estimator=PoseEstimator(model=self._selected_pose_model))
+            self._active_calibration_profile = profile
         except (OSError,ValueError,KeyError,RuntimeError,TypeError) as error:
             QMessageBox.warning(
                 self,
@@ -471,11 +532,16 @@ class MainWindow(QMainWindow):
             sources.append(source)
         self._show_tracking_monitor()
         worker.pose_ready.connect(self._on_live_pose)
-        worker.status_changed.connect(self._tracking_monitor_message)
+        worker.status_changed.connect(self._on_tracking_status)
         worker.error_occurred.connect(self._live_pose_error)
         worker.finished.connect(self._live_pose_finished)
         self._pose_worker=worker
         self._live_pose_sources=sources
+        self._tracking_state = "Starting"
+        self._pose_model_loaded = False
+        self._filter_active = False
+        self._last_live_trackers = {}
+        self._refresh_inspector()
         self.live_pose_button.setText("Stop Real Tracking")
         self.session_label.setText("●  TRACKING · LIVE")
         worker.start()
@@ -483,6 +549,9 @@ class MainWindow(QMainWindow):
     def _on_live_pose(self, result: dict) -> None:
         joints = result.get("fbt", {})
         selected = result.get("selected_people", {})
+        self._last_live_trackers = joints
+        self._tracking_state = "Tracking" if joints else "Detecting / reconstructing"
+        self._refresh_inspector()
         reconstructed = result.get("joints_3d", {})
         residuals = result.get("reprojection_error_px", {})
         camera_details = result.get("camera_diagnostics", {})
@@ -547,6 +616,8 @@ class MainWindow(QMainWindow):
             return
         timestamp = float(result.get("timestamp", time.monotonic()))
         filtered = self.runtime.filters.update(joints, timestamp)
+        self._filter_active = bool(filtered)
+        self._refresh_inspector()
         self.viewport_widget.set_skeleton(filtered)
         self.viewport_status.setText(
             f"Live skeleton · {len(filtered)} visible trackers · "
@@ -561,12 +632,18 @@ class MainWindow(QMainWindow):
 
     def _live_pose_error(self,message: str) -> None:
         self.statusBar().showMessage(message)
+        self._tracking_state = "Error"
+        self._pose_model_loaded = False
+        self._refresh_inspector()
         self._tracking_monitor_message("ERROR: " + message)
         logger.error(message)
 
     def _live_pose_finished(self) -> None:
         if self._pose_worker is not None and not self._pose_worker.isRunning():
             self._pose_worker=None
+            self._tracking_state = "Idle"
+            self._pose_model_loaded = False
+            self._refresh_inspector()
             self.live_pose_button.setText("Start Real Tracking")
             self.session_label.setText("●  IDLE")
 
@@ -886,6 +963,8 @@ class MainWindow(QMainWindow):
 
     def _select_pose_model(self, path: str) -> None:
         self._selected_pose_model = path
+        self._pose_model_loaded = False
+        self._refresh_inspector()
         self.statusBar().showMessage(f"Pose model selected · {Path(path).name}")
 
     def _remove_camera(self, source: int | str) -> None:
@@ -1093,6 +1172,9 @@ class MainWindow(QMainWindow):
             source, self,
             sha256_fingerprint=profile.sha256_fingerprint if profile else None,
             reconnect=not is_clip,
+        )
+        worker.connection_changed.connect(
+            lambda state, selected=source: self._on_camera_connection(selected, state)
         )
         worker.frame_ready.connect(
             lambda image, target=preview, selected=source: self._show_frame(target, image, selected)
