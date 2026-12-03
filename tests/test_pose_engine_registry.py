@@ -56,6 +56,7 @@ def test_rtmpose_adapter_converts_mmpose_coco_output(monkeypatch):
 
     apis = types.ModuleType("mmpose.apis")
     apis.MMPoseInferencer = FakeInferencer
+    monkeypatch.setattr("vectra.pose.rtmpose.ensure_rtmpose_m", lambda _folder: __import__("pathlib").Path("cached-rtmpose.pth"))
     package = types.ModuleType("mmpose")
     package.apis = apis
     monkeypatch.setitem(sys.modules, "mmpose", package)
