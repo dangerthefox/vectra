@@ -71,3 +71,84 @@ def calibrate_shared_board(captures: dict[str, tuple[np.ndarray, np.ndarray]],
         for camera_id, (corners, ids) in captures.items()
     }
     return relative_extrinsics(poses, reference_camera)
+
+
+def average_relative_extrinsics(
+    samples: list[dict[str, BoardPose]],
+    reference_camera: str,
+    *,
+    minimum_samples: int = 5,
+    max_translation_deviation_m: float = 0.20,
+    max_rotation_deviation_deg: float = 10.0,
+) -> tuple[dict[str, BoardPose], dict[str, dict[str, float]]]:
+    """Robustly average repeated synchronized relative-pose estimates.
+
+    Each sample must contain the same camera IDs and describe one shared
+    physical marker pose observed by all cameras. Rotation is averaged on
+    SO(3) using an SVD projection; translation uses a median after outlier
+    rejection. Returns per-camera consistency diagnostics.
+    """
+    if len(samples) < minimum_samples:
+        raise ValueError(
+            f"At least {minimum_samples} synchronized marker poses are required; "
+            f"received {len(samples)}."
+        )
+    camera_ids = set(samples[0])
+    if reference_camera not in camera_ids or len(camera_ids) < 2:
+        raise ValueError("Samples must include the reference and at least one other camera.")
+    if any(set(sample) != camera_ids for sample in samples):
+        raise ValueError("Every marker pose sample must contain the same cameras.")
+
+    result: dict[str, BoardPose] = {}
+    diagnostics: dict[str, dict[str, float]] = {}
+    rotation_limit = np.deg2rad(max_rotation_deviation_deg)
+
+    for camera_id in sorted(camera_ids):
+        rotations = np.asarray([s[camera_id].rotation for s in samples], dtype=float)
+        translations = np.asarray([s[camera_id].translation for s in samples], dtype=float)
+        if not np.isfinite(rotations).all() or not np.isfinite(translations).all():
+            raise ValueError(f"Non-finite pose estimate for camera {camera_id}.")
+
+        median_t = np.median(translations, axis=0)
+        translation_distances = np.linalg.norm(translations - median_t, axis=1)
+        translation_mad = float(np.median(np.abs(translation_distances - np.median(translation_distances))))
+        translation_limit = max(max_translation_deviation_m, float(np.median(translation_distances)) + 3.0 * 1.4826 * translation_mad)
+
+        rotation_mean = rotations.mean(axis=0)
+        u, _, vt = np.linalg.svd(rotation_mean)
+        correction = np.eye(3)
+        correction[2, 2] = np.linalg.det(u @ vt)
+        mean_rotation = u @ correction @ vt
+        relative = np.einsum("nij,jk->nik", rotations, mean_rotation.T)
+        cos_angles = np.clip((np.trace(relative, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0)
+        rotation_angles = np.arccos(cos_angles)
+        rotation_median = float(np.median(rotation_angles))
+        rotation_mad = float(np.median(np.abs(rotation_angles - rotation_median)))
+        angle_limit = max(rotation_limit, rotation_median + 3.0 * 1.4826 * rotation_mad)
+        keep = (translation_distances <= translation_limit) & (rotation_angles <= angle_limit)
+
+        if int(keep.sum()) < minimum_samples:
+            raise ValueError(
+                f"Camera {camera_id} calibration poses are inconsistent: "
+                f"only {int(keep.sum())}/{len(samples)} samples agree. "
+                "Check marker visibility, camera stability and synchronized captures."
+            )
+
+        kept_rotations = rotations[keep]
+        u, _, vt = np.linalg.svd(kept_rotations.mean(axis=0))
+        correction = np.eye(3)
+        correction[2, 2] = np.linalg.det(u @ vt)
+        averaged_rotation = u @ correction @ vt
+        averaged_translation = np.median(translations[keep], axis=0)
+        result[camera_id] = BoardPose(averaged_rotation, averaged_translation)
+
+        final_translation_error = np.linalg.norm(translations[keep] - averaged_translation, axis=1)
+        diagnostics[camera_id] = {
+            "samples_used": float(keep.sum()),
+            "samples_rejected": float(len(samples) - keep.sum()),
+            "translation_spread_m": float(np.sqrt(np.mean(final_translation_error ** 2))),
+            "rotation_spread_deg": float(np.rad2deg(np.sqrt(np.mean(rotation_angles[keep] ** 2)))),
+        }
+
+    result[reference_camera] = BoardPose(np.eye(3), np.zeros(3))
+    return result, diagnostics
