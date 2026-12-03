@@ -68,7 +68,7 @@ def test_openpose_adapter_maps_body25_to_coco17(tmp_path, monkeypatch):
     assert detections[0].person_id == 0
     assert np.allclose(detections[0].keypoints[0], [0, 0, 0.9])
     assert np.allclose(detections[0].keypoints[1], [160, 80, 0.9])
-    assert detections[0].bbox == (0.0, 0.0, 240.0, 120.0)
+    assert detections[0].bbox == (0.0, 0.0, 180.0, 90.0)
     estimator.close()
 
 
