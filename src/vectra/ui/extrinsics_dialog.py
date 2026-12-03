@@ -7,7 +7,7 @@ import re
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
 from vectra.calibration.charuco import CharucoBoardConfig, CameraIntrinsics
 from vectra.calibration.extrinsics import calibrate_shared_board
@@ -78,8 +78,18 @@ class ExtrinsicsWizardDialog(QDialog):
         self.status.setText(f"{name}: {state}")
 
     def save_board(self):
-        destination=self.output_dir/"charuco_board.png"
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Save ChArUco Board",
+            str(self.output_dir / "charuco_board.png"),
+            "PNG image (*.png);;All files (*.*)"
+        )
+        if not selected:
+            return
+        destination = Path(selected)
+        if destination.suffix.lower() != ".png":
+            destination = destination.with_suffix(".png")
         try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
             self.board_config.save_image(destination)
         except OSError as error:
             QMessageBox.critical(self,"Could not save board",str(error))
@@ -124,7 +134,18 @@ class ExtrinsicsWizardDialog(QDialog):
                 board_config=asdict(self.board_config),
                 cameras=camera_profiles,
             )
-            destination=save_profile(profile,self.output_dir/"studio_multicamera.json")
+            selected, _ = QFileDialog.getSaveFileName(
+                self, "Save Multi-Camera Calibration",
+                str(self.output_dir / "studio_multicamera.json"),
+                "JSON calibration (*.json);;All files (*.*)"
+            )
+            if not selected:
+                return
+            destination = Path(selected)
+            if destination.suffix.lower() != ".json":
+                destination = destination.with_suffix(".json")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination = save_profile(profile, destination)
         except (ValueError,RuntimeError,OSError,cv2.error) as error:
             QMessageBox.critical(self,"Extrinsic calibration failed",str(error))
             return
