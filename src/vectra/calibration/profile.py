@@ -68,6 +68,11 @@ class CalibrationProfile:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CalibrationProfile:
         """Validate and reconstruct a profile from decoded JSON."""
+        if data.get("_template_only"):
+            raise ValueError(
+                "This file is an uncalibrated template. Complete camera intrinsic "
+                "and extrinsic calibration before loading a profile."
+            )
         cameras: dict[str, CameraCalibration] = {}
         for camera_id, camera_data in data["cameras"].items():
             cameras[camera_id] = CameraCalibration(
