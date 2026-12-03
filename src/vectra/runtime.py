@@ -6,11 +6,12 @@ import numpy as np
 from vectra.filters.one_euro import FilteredSkeleton
 from vectra.osc.streamer import OSCStreamer
 from vectra.recording.recorder import MotionRecorder
+from vectra.osc.relay import SkeletonRelay
 
 class DemoTrackingRuntime:
     """Generate a moving 3D FBT skeleton through filters, recording and OSC output."""
     def __init__(self) -> None:
-        self.filters=FilteredSkeleton(); self.recorder=MotionRecorder(); self.osc=OSCStreamer()
+        self.filters=FilteredSkeleton(); self.recorder=MotionRecorder(); self.osc=OSCStreamer(); self.relay=SkeletonRelay()
         self.started=time.monotonic(); self.frames=0; self.last_joints={}
 
     def update(self, timestamp: float | None = None) -> dict[str,list[float]]:
@@ -26,10 +27,12 @@ class DemoTrackingRuntime:
         self.last_joints=joints; self.frames+=1
         self.recorder.write(joints,time.monotonic() if timestamp is None else timestamp)
         self.osc.send_skeleton(joints)
+        if self.relay.running:
+            self.relay.publish(joints, time.monotonic() if timestamp is None else timestamp)
         return joints
 
     def reset(self) -> None:
         self.filters.reset(); self.osc.send_zero()
 
     def close(self) -> None:
-        self.recorder.stop(); self.osc.enabled=False
+        self.recorder.stop(); self.osc.enabled=False; self.relay.close()
