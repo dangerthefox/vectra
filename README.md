@@ -35,7 +35,8 @@ Install optional YOLO pose inference when ready:
 
 - Project explorer and workspace navigation
 - Camera workspace with local USB/UVC discovery, RTSP/RTSPS and HTTP(S) network stream previews
-- ChArUco board configuration, observation collection, and intrinsic calibration solver\n- Printable ChArUco board image generation\n- Versioned JSON persistence for per-camera intrinsic calibration profiles
+- ChArUco board configuration, observation collection, and intrinsic calibration solver
+- Printable ChArUco board image generation\n- Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Central 3D viewport foundation
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
