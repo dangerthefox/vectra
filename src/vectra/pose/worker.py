@@ -36,8 +36,15 @@ class PoseTrackingWorker(QThread):
         self._running = threading.Event()
         self._running.set()
 
-    def submit_packet(self, packet: FramePacket) -> None:
-        """Accept an immutable packet directly from the camera capture thread."""
+    def submit_packet(
+        self, packet: FramePacket, camera_id: str | None = None
+    ) -> None:
+        """Accept a packet and map its capture source to the calibration camera ID."""
+        target_id = packet.camera_id if camera_id is None else camera_id
+        if target_id != packet.camera_id:
+            packet = FramePacket(
+                target_id, packet.frame, packet.timestamp_ns, packet.sequence
+            )
         with self._lock:
             self._synchronizer.push(packet)
             self._frame_counts[packet.camera_id] = (
