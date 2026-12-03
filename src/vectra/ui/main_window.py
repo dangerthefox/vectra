@@ -1,7 +1,5 @@
 """Main Vectra motion-capture studio workspace."""
 
-from urllib.parse import urlparse
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
@@ -72,7 +70,7 @@ class MainWindow(QMainWindow):
         self._build_workspace()
         for profile in self._network_profiles:
             self._add_camera_card(
-                f"network:{profile.id}", profile.url, profile.name, "Saved network camera"
+                f"network:{profile.url}", profile.url, profile.name, "Saved network camera"
             )
         self.statusBar().showMessage("Ready · No tracking session active")
 
@@ -324,7 +322,7 @@ class MainWindow(QMainWindow):
         self._camera_layout.addStretch(1)
 
     def _scan_cameras(self) -> None:
-         for index in tuple(self._preview_workers):
+        for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self.statusBar().showMessage("Scanning local camera devices…")
         try:
@@ -336,7 +334,7 @@ class MainWindow(QMainWindow):
             return
 
         self._clear_camera_cards()
-        if not devices and not saved_network_sources:
+        if not devices and not self._network_profiles:
             assert self._camera_layout is not None
             self._camera_empty = muted(
                 "No cameras found. Connect a local camera or add a network stream."
@@ -351,7 +349,8 @@ class MainWindow(QMainWindow):
                 f"network:{profile.id}", profile.url, profile.name, "Saved network camera"
             )
         self.statusBar().showMessage(
-            f"Camera scan complete · {len(devices)} usable device(s) found"
+            f"Camera scan complete · {len(devices)} local device(s) · "
+            f"{len(self._network_profiles)} saved network camera(s)"
         )
 
     def _toggle_preview(self, source: int | str) -> None:
