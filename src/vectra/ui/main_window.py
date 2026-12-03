@@ -46,7 +46,7 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
-from vectra.pose.estimator import PoseEstimator
+from vectra.pose.openpose import OpenPoseEstimator
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
@@ -191,9 +191,9 @@ class MainWindow(QMainWindow):
         self._refresh_inspector()
 
     def _on_tracking_status(self, message: str) -> None:
-        if "YOLO pose model ready" in message:
+        if "Pose engine ready" in message:
             self._pose_model_loaded = True
-        elif "Loading YOLO" in message:
+        elif "Loading pose engine" in message:
             self._pose_model_loaded = False
         self._tracking_monitor_message(message)
         self._refresh_inspector()
@@ -482,7 +482,7 @@ class MainWindow(QMainWindow):
             return
         try:
             profile=load_profile(selected)
-            engine=MultiCameraPoseEngine(profile, estimator=PoseEstimator(model=self._selected_pose_model))
+            engine=MultiCameraPoseEngine(profile, estimator=OpenPoseEstimator(root=config.models_dir / "openpose"))
             self._active_calibration_profile = profile
         except (OSError,ValueError,KeyError,RuntimeError,TypeError) as error:
             QMessageBox.warning(
@@ -536,7 +536,7 @@ class MainWindow(QMainWindow):
             sources.append(source)
         self._show_tracking_monitor()
         self._tracking_monitor_message(
-            "Calibration loaded. Starting YOLO and waiting for frames from: "
+            "Calibration loaded. Starting OpenPose BODY_25 and waiting for frames from: "
             + ", ".join(engine.projections.keys())
         )
         worker.pose_ready.connect(self._on_live_pose)
@@ -637,7 +637,7 @@ class MainWindow(QMainWindow):
         self.runtime.osc.send_skeleton(filtered, result.get("rotations", {}))
         self.runtime.frames += 1
         self.statusBar().showMessage(
-            f"Live YOLO tracking · {len(filtered)} trackers · {len(selected)} cameras"
+            f"Live OpenPose tracking · {len(filtered)} trackers · {len(selected)} cameras"
         )
 
     def _live_pose_error(self,message: str) -> None:
