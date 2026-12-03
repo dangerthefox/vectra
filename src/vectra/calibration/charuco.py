@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -38,6 +40,38 @@ class CharucoBoardConfig:
             dictionary,
         )
 
+    def render_image(
+        self, pixels_per_square: int = 160, margin_pixels: int = 40
+    ) -> np.ndarray:
+        """Render a high-resolution, print-ready board image.
+
+        Print at 100% scale: the physical square size in this configuration
+        must match the measured printed square size used during calibration.
+        """
+        if pixels_per_square < 32:
+            raise ValueError("pixels_per_square must be at least 32.")
+        if margin_pixels < 0:
+            raise ValueError("margin_pixels cannot be negative.")
+        board = self.create_board()
+        return board.generateImage(
+            (self.squares_x * pixels_per_square, self.squares_y * pixels_per_square),
+            marginSize=margin_pixels,
+            borderBits=1,
+        )
+
+    def save_image(
+        self,
+        path: str | Path,
+        pixels_per_square: int = 160,
+        margin_pixels: int = 40,
+    ) -> Path:
+        """Render and save the board as a PNG or other OpenCV-supported image."""
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not cv2.imwrite(str(destination), self.render_image(pixels_per_square, margin_pixels)):
+            raise OSError(f"Could not write ChArUco board image to {destination}")
+        return destination
+
 
 @dataclass(frozen=True, slots=True)
 class CameraIntrinsics:
@@ -53,7 +87,44 @@ class CameraIntrinsics:
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable calibration profile."""
-        return asdict(self)
+        return {"schema_version": 1, **asdict(self)}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "CameraIntrinsics":
+        """Load a profile payload, rejecting unsupported schema versions."""
+        version = data.get("schema_version", 1)
+        if version != 1:
+            raise ValueError(f"Unsupported calibration profile version: {version}")
+        payload = {key: value for key, value in data.items() if key != "schema_version"}
+        profile = cls(**payload)
+        if profile.image_width <= 0 or profile.image_height <= 0:
+            raise ValueError("Calibration image dimensions must be positive.")
+        if len(profile.camera_matrix) != 3 or any(
+            len(row) != 3 for row in profile.camera_matrix
+        ):
+            raise ValueError("Camera matrix must be 3x3.")
+        if profile.samples_used < 5:
+            raise ValueError("A saved calibration must contain at least 5 samples.")
+        return profile
+
+    def save_json(self, path: str | Path) -> Path:
+        """Atomically save this calibration profile as formatted JSON."""
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_suffix(destination.suffix + ".tmp")
+        temporary.write_text(
+            json.dumps(self.to_dict(), indent=2) + "\\n", encoding="utf-8"
+        )
+        temporary.replace(destination)
+        return destination
+
+    @classmethod
+    def load_json(cls, path: str | Path) -> "CameraIntrinsics":
+        """Load and validate a JSON calibration profile."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Calibration profile root must be a JSON object.")
+        return cls.from_dict(data)
 
 
 class CharucoCalibrationSession:
