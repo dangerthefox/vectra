@@ -362,6 +362,9 @@ class MainWindow(QMainWindow):
         model_button = QPushButton("Configure Selected Pose Engine")
         model_button.clicked.connect(self._configure_selected_pose_engine)
         layout.addWidget(model_button)
+        downloads_button = QPushButton("Manage / Download Pose Models…")
+        downloads_button.clicked.connect(self._open_pose_model_manager)
+        layout.addWidget(downloads_button)
         self.start_button = QPushButton("Start Real Tracking")
         self.start_button.setObjectName("Primary")
         self.start_button.setToolTip(
@@ -398,6 +401,18 @@ class MainWindow(QMainWindow):
         zero_button.clicked.connect(self._send_zero)
         layout.addWidget(zero_button)
         return panel
+
+    def _open_pose_model_manager(self) -> None:
+        from vectra.ui.pose_model_manager import PoseModelManagerDialog
+
+        dialog = PoseModelManagerDialog(
+            openpose_root=self._openpose_root,
+            mediapipe_model=self._mediapipe_model_path,
+            yolo_model=self._yolo_model_path,
+            directml_model=self._directml_model_path,
+            parent=self,
+        )
+        dialog.exec()
 
     def _open_calibration_wizard(self) -> None:
         if not self._camera_cards:
