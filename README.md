@@ -31,14 +31,15 @@ On startup, Vectra displays its branded 10-second splash screen. The first launc
 
 ## Switchable pose engines
 
-Vectra exposes four selectable pose engines in the Inspector. Select the engine before starting tracking; the selection is saved between launches. All adapters return COCO-17 pixel keypoints so Vectra can keep the same calibrated multi-camera triangulation, skeleton mapping and VR output path.
+Vectra exposes five selectable pose engines in the Inspector. Select the engine before starting tracking; the selection is saved between launches. All adapters return COCO-17 pixel keypoints so Vectra can keep the same calibrated multi-camera triangulation, skeleton mapping and VR output path.
 
 | Engine | Install / setup | Notes |
 |---|---|---|
 | **OpenPose BODY_25** | Native OpenPose build with `BUILD_PYTHON=ON`; select its root using **Configure Selected Pose Engine** | Maps BODY_25 into COCO-17. Requires native Python bindings built for the exact Python interpreter and BODY_25 weights. |
 | **MediaPipe Pose** | `python -m pip install -e ".[mediapipe]"`; download the official `pose_landmarker_full.task` asset and select it in Vectra | Uses the Tasks Pose Landmarker API and maps its 33 landmarks to COCO-17. |
 | **RTMPose (MMPose)** | Install a compatible PyTorch, MMCV and MMPose build using the official MMPose installation guide | Uses the RTMPose-M COCO model through `MMPoseInferencer`; model weights may be downloaded by MMPose on first use. MMCV/PyTorch wheels must match the installed Python and CUDA runtime. |
-| **Ultralytics YOLO Pose** | `python -m pip install -e ".[pose]"`; choose a `.pt` pose model using **Configure Selected Pose Engine** | Existing YOLO pose path, retained as an option and fallback. |
+| **Ultralytics YOLO Pose** | `python -m pip install -e ".[pose]"`; choose a `.pt` pose model using **Configure Selected Pose Engine** | PyTorch inference path, retained as an option. |
+| **YOLO Pose (ONNX / DirectML)** | Export a YOLO pose model to ONNX, then run `python -m pip install -e ".[directml]"`; choose the `.onnx` file and DirectML adapter in Vectra | Windows x64 acceleration through ONNX Runtime DirectML. CPU fallback is enabled by default. Adapter index is a DXGI index; verify which physical GPU it maps to in Task Manager. |
 
 For MediaPipe and YOLO, install optional dependencies into the same Python environment used to launch Vectra. For OpenPose, set `OPENPOSE_ROOT`, `OPENPOSE_PYTHON_PATH` and/or `OPENPOSE_MODEL_FOLDER` if the build uses non-default paths.
 
@@ -62,7 +63,7 @@ Official setup references:
 - Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Orbitable OpenGL 3D skeleton viewport with floor grid and axes
 - Multi-camera shared-marker extrinsics wizard and calibrated projection profile generation
-- Calibrated multi-camera reconstruction with switchable OpenPose, MediaPipe, RTMPose and YOLO pose engines, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
+- Calibrated multi-camera reconstruction with switchable OpenPose, MediaPipe, RTMPose, Ultralytics YOLO and YOLO ONNX/DirectML engines, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
 - Persistent pose-engine selector and per-engine model / installation configuration
 - VRChat OSC tracker output, optional local HTTP skeleton relay for game clients, IMU UDP input, and JSONL/CSV/BVH take recording/playback
 - Inspector panels for session, calibration, tracking, and OSC
