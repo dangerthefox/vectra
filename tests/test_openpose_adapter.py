@@ -72,7 +72,14 @@ def test_openpose_adapter_maps_body25_to_coco17(tmp_path, monkeypatch):
     estimator.close()
 
 
-def test_openpose_requires_python_bindings_and_body25_weights(tmp_path):
+def test_openpose_downloads_weights_before_checking_python_bindings(tmp_path, monkeypatch):
+    def fake_download(model_folder):
+        target = model_folder / "pose/body_25/pose_iter_584000.caffemodel"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"test-model")
+        return target
+
+    monkeypatch.setattr("vectra.pose.openpose.ensure_openpose_body25", fake_download)
     estimator = OpenPoseEstimator(
         root=tmp_path,
         python_path=tmp_path / "missing-python",
@@ -81,6 +88,7 @@ def test_openpose_requires_python_bindings_and_body25_weights(tmp_path):
     try:
         estimator.load()
     except RuntimeError as error:
-        assert "BODY_25 weights are missing" in str(error)
+        assert "OpenPose Python bindings were not found" in str(error)
+        assert (tmp_path / "models/pose/body_25/pose_iter_584000.caffemodel").is_file()
     else:
-        raise AssertionError("Missing BODY_25 weights should fail with setup guidance")
+        raise AssertionError("Missing Python bindings should fail with setup guidance")
