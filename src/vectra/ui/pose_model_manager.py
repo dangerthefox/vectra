@@ -4,10 +4,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Signal, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton,
-    QVBoxLayout, QWidget,
+    QScrollArea, QVBoxLayout, QWidget,
 )
 
 from vectra.config import config
@@ -43,8 +44,7 @@ class PoseModelManagerDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle("Vectra · Pose Model Downloads")
-        self.setMinimumWidth(650)
-        self.setMinimumHeight(520)
+        self.setMinimumWidth(520)
         self.openpose_root = Path(openpose_root)
         self.mediapipe_model = Path(mediapipe_model)
         self.yolo_model = Path(yolo_model)
@@ -54,39 +54,64 @@ class PoseModelManagerDialog(QDialog):
         self._active_key: str | None = None
         self._rows: dict[str, tuple[QLabel, QPushButton]] = {}
 
-        layout = QVBoxLayout(self)
+        # Keep the dialog inside the usable desktop area, including taskbars
+        # and multi-monitor setups. The model list scrolls instead of forcing
+        # the window to grow taller than the monitor.
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        available = screen.availableGeometry() if screen else None
+        if available is not None:
+            height = max(360, min(720, available.height() - 64))
+            width = min(680, max(520, available.width() - 64))
+            self.setMaximumSize(width, height)
+            self.resize(width, height)
+        else:
+            self.resize(640, 680)
+        self.setMinimumHeight(320)
+
+        outer = QVBoxLayout(self)
         intro = QLabel(
             "Download model weights before tracking. Files are saved in Vectra's "
             "model folder and reused on later launches. Downloads run in the background."
         )
         intro.setWordWrap(True)
-        layout.addWidget(intro)
+        outer.addWidget(intro)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()
-        layout.addWidget(self.progress)
+        outer.addWidget(self.progress)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        rows_widget = QWidget()
+        self.rows_layout = QVBoxLayout(rows_widget)
+        self.rows_layout.setContentsMargins(4, 4, 4, 4)
+        self.rows_layout.setSpacing(8)
         self._add_row(
-            layout, "OpenPose BODY_25", "openpose",
+            self.rows_layout, "OpenPose BODY_25", "openpose",
             "Weights only. The OpenPose native C++/Python runtime must be installed separately.",
         )
         self._add_row(
-            layout, "MediaPipe Pose (Full)", "mediapipe",
+            self.rows_layout, "MediaPipe Pose (Full)", "mediapipe",
             "Downloads the official .task model. Install the mediapipe optional dependency to run it.",
         )
         self._add_row(
-            layout, "RTMPose-M COCO", "rtmpose",
+            self.rows_layout, "RTMPose-M COCO", "rtmpose",
             "Checkpoint only. Compatible PyTorch, MMCV and MMPose packages are separate prerequisites.",
         )
         self._add_row(
-            layout, "Ultralytics YOLO11n Pose", "yolo",
+            self.rows_layout, "Ultralytics YOLO11n Pose", "yolo",
             "Downloads the .pt weights. Install Vectra's pose optional dependencies to run it.",
         )
         self._add_row(
-            layout, "YOLO11n Pose ONNX / DirectML", "directml",
+            self.rows_layout, "YOLO11n Pose ONNX / DirectML", "directml",
             "Downloads YOLO weights and exports an ONNX model. Requires the directml optional dependencies.",
         )
+        self.rows_layout.addStretch(1)
+        scroll.setWidget(rows_widget)
+        outer.addWidget(scroll, 1)
 
         buttons = QHBoxLayout()
         self.download_all_button = QPushButton("Download All Models")
@@ -96,7 +121,7 @@ class PoseModelManagerDialog(QDialog):
         close = QPushButton("Close")
         close.clicked.connect(self.accept)
         buttons.addWidget(close)
-        layout.addLayout(buttons)
+        outer.addLayout(buttons)
         self._refresh_status()
 
     def _add_row(self, layout: QVBoxLayout, title: str, key: str, note: str) -> None:
@@ -222,12 +247,8 @@ class PoseModelManagerDialog(QDialog):
         label, _button = self._rows[key]
         label.setText(message)
         label.setStyleSheet("color: #fca5a5;")
-        # Keep processing the remaining entries during Download All; each row
-        # retains its own error so the user can see which prerequisites failed.
 
     def _on_worker_finished(self) -> None:
-        # QThread.finished follows its succeeded/failed signal. Drop the wrapper
-        # before scheduling C++ deletion to prevent stale Shiboken references.
         worker = self._worker
         self._worker = None
         self._worker_active = False
