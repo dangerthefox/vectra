@@ -255,6 +255,15 @@ class MainWindow(QMainWindow):
         self.osc_port.setRange(1,65535)
         self.osc_port.setValue(9000)
         layout.addWidget(self.osc_port)
+        self.relay_enabled = QCheckBox("Enable Roblox / HTTP JSON relay")
+        self.relay_enabled.toggled.connect(self._configure_relay)
+        layout.addWidget(self.relay_enabled)
+        self.relay_port = QSpinBox()
+        self.relay_port.setRange(1,65535)
+        self.relay_port.setValue(8765)
+        layout.addWidget(self.relay_port)
+        self.relay_url_label = muted("Relay: stopped")
+        layout.addWidget(self.relay_url_label)
         zero_button = QPushButton("Send Zero / Reset Pose")
         zero_button.setObjectName("Danger")
         zero_button.clicked.connect(self._send_zero)
@@ -399,6 +408,23 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("OSC will be enabled when the next session starts")
         self.osc_host.setEnabled(not enabled)
         self.osc_port.setEnabled(not enabled)
+
+    def _configure_relay(self, enabled: bool) -> None:
+        try:
+            if enabled:
+                self.runtime.relay.port = self.relay_port.value()
+                host,port=self.runtime.relay.start()
+                self.relay_url_label.setText(f"GET http://{host}:{port}/skeleton")
+                self.relay_port.setEnabled(False)
+            else:
+                self.runtime.relay.close()
+                self.relay_url_label.setText("Relay: stopped")
+                self.relay_port.setEnabled(True)
+        except OSError as error:
+            self.relay_enabled.blockSignals(True)
+            self.relay_enabled.setChecked(False)
+            self.relay_enabled.blockSignals(False)
+            QMessageBox.warning(self,"HTTP relay could not start",str(error))
 
     def _send_zero(self) -> None:
         try:
