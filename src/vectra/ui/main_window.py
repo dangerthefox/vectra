@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
             group_layout.addWidget(muted(body))
             layout.addWidget(group)
         layout.addStretch(1)
-        calibration_button = QPushButton("ChArUco Calibration Wizard")
+        calibration_button = QPushButton("ArUco Calibration Wizard")
         calibration_button.clicked.connect(self._open_calibration_wizard)
         layout.addWidget(calibration_button)
         extrinsics_button = QPushButton("Multi-Camera Extrinsics Wizard")
