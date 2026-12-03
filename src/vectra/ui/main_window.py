@@ -235,7 +235,16 @@ class MainWindow(QMainWindow):
             self._pose_model_loaded = True
         elif "Loading pose engine" in message:
             self._pose_model_loaded = False
-        self._tracking_monitor_message(message)
+        if "Waiting for synchronized frames" in message:
+            self._tracking_state = "Waiting for cameras"
+        elif "Tracking active" in message:
+            self._tracking_state = "Tracking"
+        elif "Pose processing unhealthy" in message:
+            self._tracking_state = "Error"
+        # Keep the detailed per-frame diagnostics visible while the compact
+        # status header reports worker health and synchronization state.
+        if self._tracking_monitor_status is not None:
+            self._tracking_monitor_status.setText(message)
         self._refresh_inspector()
 
     def _open_setup_dialog(self) -> None:
