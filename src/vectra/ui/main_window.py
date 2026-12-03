@@ -1,5 +1,7 @@
 """Main Vectra motion-capture studio workspace."""
 
+from urllib.parse import urlparse
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
@@ -9,6 +11,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QMessageBox,
+    QInputDialog,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -51,8 +54,8 @@ class MainWindow(QMainWindow):
         self.resize(1600, 950)
         self.setMinimumSize(1100, 700)
         self.camera_manager = CameraManager()
-        self._preview_workers: dict[int, CameraPreviewWorker] = {}
-        self._camera_cards: dict[int, tuple[QFrame, QLabel, QPushButton]] = {}
+        self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
+        self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
         self._camera_layout: QVBoxLayout | None = None
         self._camera_empty: QLabel | None = None
         self._build_workspace()
@@ -139,8 +142,11 @@ class MainWindow(QMainWindow):
         scan_button.setObjectName("Primary")
         scan_button.clicked.connect(self._scan_cameras)
         layout.addWidget(scan_button)
+        network_button = QPushButton("Add Network Camera")
+        network_button.clicked.connect(self._add_network_camera)
+        layout.addWidget(network_button)
         layout.addWidget(
-            muted("Network streams and detachable camera windows are planned next.")
+            muted("Supports RTSP / RTSP-over-TLS and HTTP(S) camera stream URLs.")
         )
         return panel
 
@@ -230,6 +236,61 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
         self._camera_cards.clear()
 
+    def _add_network_camera(self) -> None:
+        """Add an RTSP or HTTP(S) camera stream by URL."""
+        url, accepted = QInputDialog.getText(
+            self, "Add Network Camera",
+            "Camera stream URL (RTSP / HTTP / HTTPS):",
+        )
+        if not accepted:
+            return
+        url = url.strip()
+        parsed = urlparse(url)
+        if parsed.scheme.lower() not in {"rtsp", "rtsps", "http", "https"} or not parsed.netloc:
+            QMessageBox.warning(
+                self, "Invalid stream URL",
+                "Enter a complete RTSP, RTSP-over-TLS, HTTP, or HTTPS URL.",
+            )
+            return
+        source_id = f"network:{url}"
+        if source_id in self._camera_cards:
+            self.statusBar().showMessage("That network camera is already in the list")
+            return
+        self._add_camera_card(
+            source_id, url, f"Network Camera · {parsed.hostname or 'Stream'}", "Network"
+        )
+
+    def _add_camera_card(
+        self, key: int | str, source: int | str, name_text: str, device_text: str
+    ) -> None:
+        card = QFrame()
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        card.setMaximumHeight(205)
+        card.setStyleSheet(
+            "background-color: #11151b; border: 1px solid #303744; border-radius: 6px;"
+        )
+        card_layout = QVBoxLayout(card)
+        card_layout.addWidget(QLabel(name_text))
+        preview = QLabel("Preview stopped")
+        preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        preview.setFixedHeight(112)
+        preview.setStyleSheet(
+            "background: #090b0e; color: #737d8d; border: 1px solid #252b35;"
+        )
+        card_layout.addWidget(preview)
+        actions = QHBoxLayout()
+        toggle = QPushButton("Start Preview")
+        toggle.clicked.connect(
+            lambda _checked=False, selected=source: self._toggle_preview(selected)
+        )
+        actions.addWidget(toggle)
+        actions.addWidget(muted(device_text))
+        card_layout.addLayout(actions)
+        assert self._camera_layout is not None
+        self._camera_layout.addWidget(card)
+        self._camera_cards[key] = (card, preview, toggle)
+
     def _scan_cameras(self) -> None:
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
@@ -252,66 +313,38 @@ class MainWindow(QMainWindow):
                 )
             )
         for device in devices:
-            card = QFrame()
-            card.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+            self._add_camera_card(
+                device.index, device.index, device.name, f"Device {device.index}"
             )
-            card.setMaximumHeight(205)
-            card.setStyleSheet(
-                "background-color: #11151b; border: 1px solid #303744; border-radius: 6px;"
-            )
-            card_layout = QVBoxLayout(card)
-            name = QLabel(device.name)
-            card_layout.addWidget(name)
-            preview = QLabel("Preview stopped")
-            preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            preview.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-            )
-            preview.setFixedHeight(112)
-            preview.setStyleSheet(
-                "background: #090b0e; color: #737d8d; border: 1px solid #252b35;"
-            )
-            card_layout.addWidget(preview)
-            actions = QHBoxLayout()
-            toggle = QPushButton("Start Preview")
-            toggle.clicked.connect(
-                lambda _checked=False, index=device.index: self._toggle_preview(index)
-            )
-            actions.addWidget(toggle)
-            actions.addWidget(muted(f"Device {device.index}"))
-            card_layout.addLayout(actions)
-            assert self._camera_layout is not None
-            self._camera_layout.addWidget(card)
-            self._camera_cards[device.index] = (card, preview, toggle)
         assert self._camera_layout is not None
         self._camera_layout.addStretch(1)
         self.statusBar().showMessage(
             f"Camera scan complete · {len(devices)} usable device(s) found"
         )
 
-    def _toggle_preview(self, index: int) -> None:
-        if index in self._preview_workers:
-            self._stop_preview(index)
+    def _toggle_preview(self, source: int | str) -> None:
+        if source in self._preview_workers:
+            self._stop_preview(source)
             return
 
-        card_data = self._camera_cards.get(index)
+        card_key = source if isinstance(source, int) else f"network:{source}"
+        card_data = self._camera_cards.get(card_key)
         if card_data is None:
             return
         _card, preview, toggle = card_data
-        worker = CameraPreviewWorker(index, self)
+        worker = CameraPreviewWorker(source, self)
         worker.frame_ready.connect(
             lambda image, target=preview: self._show_frame(target, image)
         )
         worker.error_occurred.connect(
             lambda message, target=preview: self._preview_error(target, message)
         )
-        worker.finished.connect(lambda device=index: self._preview_finished(device))
-        self._preview_workers[index] = worker
+        worker.finished.connect(lambda selected=source: self._preview_finished(selected))
+        self._preview_workers[source] = worker
         preview.setText("Connecting…")
         toggle.setText("Stop Preview")
         worker.start()
-        self.statusBar().showMessage(f"Starting preview · Camera {index + 1}")
+        self.statusBar().showMessage(f"Starting preview · {source}")
 
     @staticmethod
     def _show_frame(target: QLabel, image) -> None:
@@ -328,19 +361,21 @@ class MainWindow(QMainWindow):
         target.setPixmap(QPixmap())
         target.setText(message)
 
-    def _preview_finished(self, index: int) -> None:
-        self._preview_workers.pop(index, None)
-        card_data = self._camera_cards.get(index)
+    def _preview_finished(self, source: int | str) -> None:
+        self._preview_workers.pop(source, None)
+        card_key = source if isinstance(source, int) else f"network:{source}"
+        card_data = self._camera_cards.get(card_key)
         if card_data is not None:
             _card, _preview, toggle = card_data
             toggle.setText("Start Preview")
 
-    def _stop_preview(self, index: int) -> None:
-        worker = self._preview_workers.get(index)
+    def _stop_preview(self, source: int | str) -> None:
+        worker = self._preview_workers.get(source)
         if worker is not None:
             worker.stop()
-            self._preview_workers.pop(index, None)
-        card_data = self._camera_cards.get(index)
+            self._preview_workers.pop(source, None)
+        card_key = source if isinstance(source, int) else f"network:{source}"
+        card_data = self._camera_cards.get(card_key)
         if card_data is not None:
             _card, preview, toggle = card_data
             preview.setPixmap(QPixmap())
