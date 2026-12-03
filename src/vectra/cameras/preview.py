@@ -18,6 +18,9 @@ class CameraPreviewWorker(QThread):
     def __init__(self, source: int | str, parent=None) -> None:
         super().__init__(parent)
         self.source = source
+        self.display_name = (
+            "network stream" if isinstance(source, str) else f"camera {source + 1}"
+        )
         self._running = Event()
         self._running.set()
 
@@ -26,7 +29,7 @@ class CameraPreviewWorker(QThread):
         try:
             if not capture.isOpened():
                 self.error_occurred.emit(
-                    f"Unable to open camera source {self.source}."
+                    f"Unable to open {self.display_name}."
                 )
                 return
 
@@ -35,7 +38,7 @@ class CameraPreviewWorker(QThread):
                 ok, frame = capture.read()
                 if not ok:
                     self.error_occurred.emit(
-                        f"Camera source {self.source} stopped returning frames."
+                        f"{self.display_name.capitalize()} stopped returning frames."
                     )
                     break
 
