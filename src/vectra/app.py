@@ -19,7 +19,7 @@ SPLASH_DURATION_MS = 10_000
 
 def _show_startup(application: QApplication) -> int:
     """Show the branded 10-second startup screen, then first-run setup or workspace."""
-    asset = Path(__file__).resolve().parent.parent.parent / "assets" / "branding" / "vectra-logo.webp"
+    asset = Path(__file__).resolve().parent / "assets" / "branding" / "vectra-logo.webp"
     pixmap = QPixmap(str(asset))
     if pixmap.isNull():
         pixmap = QPixmap(720, 300)
