@@ -91,7 +91,7 @@ See docs/architecture.md for subsystem boundaries and implementation order.
 
 ## Branding assets
 
-The supplied Vectra logo, artwork, and layout reference are intended for `assets/branding/`; the uploaded artwork is currently WebP and still needs to be copied into the packaged branding assets.
+The Vectra logo is stored at `src/vectra/assets/branding/vectra-logo.webp` and is packaged with the application for the startup splash. The original branding reference is also kept under `assets/branding/`.
 
 
 ## Game relay
