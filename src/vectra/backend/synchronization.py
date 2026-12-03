@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import statistics
 from typing import Any
 
 
@@ -41,6 +42,8 @@ class FrameSynchronizer:
         self._ignored_out_of_order = {camera_id: 0 for camera_id in ids}
         self._dropped_skew = 0
         self._paired_sets = 0
+        self._last_arrival_ns = {camera_id: None for camera_id in ids}
+        self._arrival_intervals_ms = {camera_id: deque(maxlen=60) for camera_id in ids}
 
     def push(self, packet: FramePacket) -> None:
         if packet.camera_id not in self._queues:
@@ -51,6 +54,10 @@ class FrameSynchronizer:
             self._ignored_out_of_order[packet.camera_id] += 1
             return
         self._last_sequence[packet.camera_id] = packet.sequence
+        previous = self._last_arrival_ns[packet.camera_id]
+        if previous is not None and packet.timestamp_ns > previous:
+            self._arrival_intervals_ms[packet.camera_id].append((packet.timestamp_ns - previous) / 1_000_000)
+        self._last_arrival_ns[packet.camera_id] = packet.timestamp_ns
         queue = self._queues[packet.camera_id]
         if len(queue) >= self.max_queue:
             queue.popleft()
@@ -96,9 +103,29 @@ class FrameSynchronizer:
         """Current queued frame counts, retained for existing callers."""
         return {camera_id: len(queue) for camera_id, queue in self._queues.items()}
 
-    def diagnostics(self) -> dict:
+    def diagnostics(self, now_ns: int | None = None) -> dict:
+        """Arrival-time and queue-age metrics; timestamps are not sensor capture times."""
+        arrival = {}
+        for camera_id, intervals in self._arrival_intervals_ms.items():
+            values = list(intervals)
+            arrival[camera_id] = {
+                "interval_median_ms": round(statistics.median(values), 2) if values else None,
+                "interval_mean_ms": round(statistics.fmean(values), 2) if values else None,
+                "interval_jitter_ms": round(statistics.pstdev(values), 2) if len(values) > 1 else None,
+                "interval_max_ms": round(max(values), 2) if values else None,
+                "samples": len(values),
+            }
+        queue_age = {}
+        if now_ns is not None:
+            queue_age = {
+                camera_id: round(max(0, now_ns - queue[-1].timestamp_ns) / 1_000_000, 2) if queue else None
+                for camera_id, queue in self._queues.items()
+            }
         """Cumulative frame-pairing counters suitable for the live debug monitor."""
         return {
+            "timestamp_semantics": "pc_frame_read_return_not_sensor_capture_time",
+            "arrival_intervals": arrival,
+            "newest_queued_frame_age_ms": queue_age,
             "queued": self.stats(),
             "dropped_overflow": dict(self._dropped_overflow),
             "dropped_stale": dict(self._dropped_stale),
