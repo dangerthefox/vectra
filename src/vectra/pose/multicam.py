@@ -26,7 +26,8 @@ class MultiCameraPoseEngine:
         self.estimator=estimator or PoseEstimator()
         self.min_confidence=min_confidence
         self.max_reprojection_error=max_reprojection_error
-        self.projections={}
+        self.locked_person_ids: dict[str, int] = {}
+        self.projections={
         for camera_id,camera in profile.cameras.items():
             if camera.rotation_matrix is None or camera.translation_vector is None:
                 continue
@@ -36,6 +37,16 @@ class MultiCameraPoseEngine:
             self.projections[camera_id]=k@extrinsic
         if len(self.projections)<2:
             raise ValueError("At least two cameras with saved intrinsics and extrinsics are required.")
+
+    def lock_person(self, camera_id: str, person_id: int) -> None:
+        """Lock one detector identity for a camera to prevent background-person swaps."""
+        if camera_id not in self.projections:
+            raise KeyError(f"Camera {camera_id!r} is not calibrated.")
+        self.locked_person_ids[camera_id] = int(person_id)
+
+    def unlock_person(self, camera_id: str) -> None:
+        """Return a camera to automatic highest-confidence person selection."""
+        self.locked_person_ids.pop(camera_id, None)
 
     def process_frames(self, frames: dict[str,np.ndarray]) -> dict:
         """Return reconstructed FBT joints, per-joint confidence and reprojection errors."""
@@ -47,7 +58,9 @@ class MultiCameraPoseEngine:
             detections=self.estimator.infer(frame)
             if not detections:
                 continue
-            person=max(detections,key=lambda item:item.confidence)
+            locked_id = self.locked_person_ids.get(camera_id)
+            locked = next((item for item in detections if item.person_id == locked_id), None)
+            person = locked or max(detections,key=lambda item:item.confidence)
             people[camera_id]=person.person_id
             keypoints=np.asarray(person.keypoints,dtype=float)
             if keypoints.shape[0]!=17 or keypoints.shape[1]<3:
