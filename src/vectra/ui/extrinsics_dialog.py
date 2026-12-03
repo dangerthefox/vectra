@@ -40,6 +40,7 @@ class ExtrinsicsWizardDialog(QDialog):
         self.intrinsics = {}
         self.intrinsics_paths = {}
         self.pose_samples: list[dict[str, BoardPose]] = []
+        self.last_capture_sequences: dict[str, int] = {}
 
         for camera_id, _source, name, _fingerprint in cameras:
             safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_") or "camera"
@@ -144,6 +145,12 @@ class ExtrinsicsWizardDialog(QDialog):
             self.status.setText("Waiting for a fresh frame from every camera.")
             return
         packets = {camera_id: self.latest_packets[camera_id] for camera_id, *_ in self.cameras}
+        if any(
+            packet.sequence <= self.last_capture_sequences.get(camera_id, 0)
+            for camera_id, packet in packets.items()
+        ):
+            self.status.setText("Waiting for a new frame from every camera before the next capture.")
+            return
         stamps = [packet.timestamp_ns for packet in packets.values()]
         skew_ms = (max(stamps) - min(stamps)) / 1_000_000.0
         if skew_ms > self.MAX_FRAME_SKEW_MS:
@@ -185,6 +192,9 @@ class ExtrinsicsWizardDialog(QDialog):
             reference = self.cameras[0][0]
             relative = relative_extrinsics(board_poses, reference)
             self.pose_samples.append(relative)
+            self.last_capture_sequences = {
+                camera_id: packet.sequence for camera_id, packet in packets.items()
+            }
         except (ValueError, cv2.error) as error:
             self.status.setText(f"Capture rejected: {error}")
             return
