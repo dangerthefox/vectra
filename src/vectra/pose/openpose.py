@@ -166,7 +166,11 @@ class OpenPoseEstimator:
         if self._wrapper is not None:
             stop = getattr(self._wrapper, "stop", None)
             if callable(stop):
-                stop()
+                try:
+                    stop()
+                except Exception:
+                    # A partially initialized native wrapper may not be stoppable.
+                    pass
             self._wrapper = None
         self._op = None
         for handle in self._dll_handles:
