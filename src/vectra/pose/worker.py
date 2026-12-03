@@ -69,14 +69,18 @@ class PoseTrackingWorker(QThread):
             self._last_received[camera_id] = packet.timestamp_ns
 
     def run(self) -> None:
-        self.status_changed.emit("Loading YOLO pose model…")
+        engine_name = getattr(self.engine.estimator, "name", type(self.engine.estimator).__name__)
+        self.status_changed.emit(f"Loading pose engine · {engine_name}…")
         try:
             self.engine.estimator.load()
         except Exception as error:
-            self.error_occurred.emit(f"YOLO model failed to load: {error}")
+            self.error_occurred.emit(f"{engine_name} failed to load: {error}")
+            close = getattr(self.engine.estimator, "close", None)
+            if callable(close):
+                close()
             return
 
-        self.status_changed.emit("YOLO pose model ready · synchronizing cameras")
+        self.status_changed.emit(f"Pose engine ready · {engine_name} · synchronizing cameras")
         last_report = 0.0
         while self._running.is_set():
             now_ns = time.monotonic_ns()
@@ -128,6 +132,10 @@ class PoseTrackingWorker(QThread):
                     self.error_occurred.emit(f"Pose inference/reconstruction failed: {error}")
                     self.msleep(100)
             self.msleep(self.interval_ms)
+
+        close = getattr(self.engine.estimator, "close", None)
+        if callable(close):
+            close()
 
     def stop(self) -> None:
         self._running.clear()
