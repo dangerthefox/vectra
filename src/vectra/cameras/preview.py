@@ -61,7 +61,7 @@ class CameraPreviewWorker(QThread):
             try:
                 if not capture.isOpened():
                     self.connection_changed.emit("Disconnected")
-                    if not self._retry("Unable to open stream.", delay):
+                    if not self.reconnect or not self._retry("Unable to open stream.", delay):
                         break
                     delay = min(delay * 2, self.retry_max_seconds)
                     continue
@@ -90,7 +90,7 @@ class CameraPreviewWorker(QThread):
                     break
                 if failed:
                     self.connection_changed.emit("Reconnecting")
-                    if not self._retry("Stream stopped returning frames.", delay):
+                    if not self.reconnect or not self._retry("Stream stopped returning frames.", delay):
                         break
                     delay = min(delay * 2, self.retry_max_seconds)
                 else:
