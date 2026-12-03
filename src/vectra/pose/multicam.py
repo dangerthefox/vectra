@@ -27,7 +27,7 @@ class MultiCameraPoseEngine:
         self.min_confidence=min_confidence
         self.max_reprojection_error=max_reprojection_error
         self.locked_person_ids: dict[str, int] = {}
-        self.projections={
+        self.projections={}
         for camera_id,camera in profile.cameras.items():
             if camera.rotation_matrix is None or camera.translation_vector is None:
                 continue
