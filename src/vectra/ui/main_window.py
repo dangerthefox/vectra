@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QSlider,
+    QTextEdit,
     QSizePolicy,
     QSplitter,
     QVBoxLayout,
@@ -100,6 +101,9 @@ class MainWindow(QMainWindow):
         self.runtime = DemoTrackingRuntime()
         self._record_path = None
         self._pose_worker: PoseTrackingWorker | None = None
+        self._tracking_monitor: QDialog | None = None
+        self._tracking_monitor_status: QLabel | None = None
+        self._tracking_monitor_details: QTextEdit | None = None
         self._live_pose_sources: list[int | str] = []
         default_model = config.models_dir / "yolo11n-pose.pt"
         self._selected_pose_model = str(default_model) if default_model.is_file() else "yolo11n-pose.pt"
@@ -345,6 +349,42 @@ class MainWindow(QMainWindow):
         for source in active:
             self._toggle_preview(source)
 
+    def _show_tracking_monitor(self) -> None:
+        """Open a readable diagnostics window for live tracking."""
+        if self._tracking_monitor is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Vectra · Live Tracking Monitor")
+            dialog.resize(620, 420)
+            layout = QVBoxLayout(dialog)
+            heading = QLabel("REAL-TIME TRACKING STATUS")
+            heading.setStyleSheet("font-size: 14pt; font-weight: 800;")
+            layout.addWidget(heading)
+            self._tracking_monitor_status = QLabel("Starting tracking worker…")
+            self._tracking_monitor_status.setWordWrap(True)
+            self._tracking_monitor_status.setStyleSheet(
+                "font-size: 12pt; padding: 10px; background: #20242b; border-radius: 6px;"
+            )
+            layout.addWidget(self._tracking_monitor_status)
+            self._tracking_monitor_details = QTextEdit()
+            self._tracking_monitor_details.setReadOnly(True)
+            self._tracking_monitor_details.setPlaceholderText(
+                "Camera, detection, reconstructed-joint and error details appear here."
+            )
+            layout.addWidget(self._tracking_monitor_details, 1)
+            close_button = QPushButton("Close")
+            close_button.clicked.connect(dialog.hide)
+            layout.addWidget(close_button)
+            self._tracking_monitor = dialog
+        self._tracking_monitor.show()
+        self._tracking_monitor.raise_()
+        self._tracking_monitor.activateWindow()
+
+    def _tracking_monitor_message(self, message: str) -> None:
+        if self._tracking_monitor_status is not None:
+            self._tracking_monitor_status.setText(message)
+        if self._tracking_monitor_details is not None:
+            self._tracking_monitor_details.append(message)
+
     def _toggle_live_pose(self) -> None:
         if self._pose_worker is not None:
             worker=self._pose_worker
@@ -352,6 +392,7 @@ class MainWindow(QMainWindow):
             worker.stop()
             self.live_pose_button.setText("Start Real Tracking")
             self.statusBar().showMessage("Live pose tracking stopped")
+            self._tracking_monitor_message("Tracking stopped by user.")
             return
         if len(self._camera_cards) < 2:
             QMessageBox.information(
@@ -415,8 +456,9 @@ class MainWindow(QMainWindow):
                 lambda frame,cid=camera_id,target=worker: target.submit_frame(cid,frame)
             )
             sources.append(source)
+        self._show_tracking_monitor()
         worker.pose_ready.connect(self._on_live_pose)
-        worker.status_changed.connect(self.statusBar().showMessage)
+        worker.status_changed.connect(self._tracking_monitor_message)
         worker.error_occurred.connect(self._live_pose_error)
         worker.finished.connect(self._live_pose_finished)
         self._pose_worker=worker
@@ -427,7 +469,25 @@ class MainWindow(QMainWindow):
 
     def _on_live_pose(self,result: dict) -> None:
         joints=result.get("fbt",{})
+        selected=result.get("selected_people",{})
+        reconstructed=result.get("joints_3d",{})
+        residuals=result.get("reprojection_error_px",{})
+        valid_residuals=[float(value) for value in residuals.values() if value is not None]
+        lines=[
+            f"Camera detections: {len(selected)} / 2+",
+            f"Detected person IDs: {selected or 'none'}",
+            f"3D COCO joints reconstructed: {len(reconstructed)}",
+            f"Usable FBT trackers: {len(joints)}",
+        ]
+        if valid_residuals:
+            lines.append(f"Mean reprojection error: {sum(valid_residuals)/len(valid_residuals):.2f} px")
+        else:
+            lines.append("Mean reprojection error: unavailable")
+        self._tracking_monitor_message("\\n".join(lines))
         if not joints:
+            self.statusBar().showMessage(
+                f"No skeleton · detections {len(selected)} · 3D joints {len(reconstructed)}"
+            )
             return
         timestamp=float(result.get("timestamp",time.monotonic()))
         filtered=self.runtime.filters.update(joints,timestamp)
@@ -442,6 +502,7 @@ class MainWindow(QMainWindow):
 
     def _live_pose_error(self,message: str) -> None:
         self.statusBar().showMessage(message)
+        self._tracking_monitor_message("ERROR: " + message)
         logger.error(message)
 
     def _live_pose_finished(self) -> None:
