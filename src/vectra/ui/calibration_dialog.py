@@ -7,7 +7,7 @@ import cv2
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
 )
 
 from vectra.calibration.charuco import CharucoBoardConfig, CharucoCalibrationSession
@@ -88,8 +88,17 @@ class CalibrationWizardDialog(QDialog):
             self.status.setText("Board not detected clearly enough. Show more of the board and try again.")
 
     def save_board(self) -> None:
-        destination=self.output_dir/"charuco_board.png"
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Save ChArUco Board", str(self.output_dir / "charuco_board.png"),
+            "PNG image (*.png);;All files (*.*)"
+        )
+        if not selected:
+            return
+        destination = Path(selected)
+        if destination.suffix.lower() != ".png":
+            destination = destination.with_suffix(".png")
         try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
             self.session.config.save_image(destination)
         except OSError as error:
             QMessageBox.critical(self,"Could not save board",str(error))
@@ -100,7 +109,18 @@ class CalibrationWizardDialog(QDialog):
         try:
             profile=self.session.calibrate()
             safe_name=re.sub(r"[^a-zA-Z0-9_-]+","_",self.camera_name).strip("_") or "camera"
-            destination=profile.save_json(self.output_dir/f"{safe_name}_intrinsics.json")
+            selected, _ = QFileDialog.getSaveFileName(
+                self, "Save Camera Intrinsics",
+                str(self.output_dir / f"{safe_name}_intrinsics.json"),
+                "JSON calibration (*.json);;All files (*.*)"
+            )
+            if not selected:
+                return
+            destination = Path(selected)
+            if destination.suffix.lower() != ".json":
+                destination = destination.with_suffix(".json")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination = profile.save_json(destination)
         except (RuntimeError,ValueError,OSError,cv2.error) as error:
             QMessageBox.critical(self,"Calibration failed",str(error))
             return
