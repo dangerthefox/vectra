@@ -9,9 +9,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QInputDialog,
     QMainWindow,
     QMessageBox,
-    QInputDialog,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -235,6 +235,7 @@ class MainWindow(QMainWindow):
             if widget is not None:
                 widget.deleteLater()
         self._camera_cards.clear()
+        self._camera_empty = None
 
     def _add_network_camera(self) -> None:
         """Add an RTSP or HTTP(S) camera stream by URL."""
@@ -288,8 +289,18 @@ class MainWindow(QMainWindow):
         actions.addWidget(muted(device_text))
         card_layout.addLayout(actions)
         assert self._camera_layout is not None
+        assert self._camera_layout is not None
+        if self._camera_layout.count():
+            last_item = self._camera_layout.itemAt(self._camera_layout.count() - 1)
+            if last_item is not None and last_item.spacerItem() is not None:
+                self._camera_layout.takeAt(self._camera_layout.count() - 1)
+        if self._camera_empty is not None:
+            self._camera_layout.removeWidget(self._camera_empty)
+            self._camera_empty.deleteLater()
+            self._camera_empty = None
         self._camera_layout.addWidget(card)
         self._camera_cards[key] = (card, preview, toggle)
+        self._camera_layout.addStretch(1)
 
     def _scan_cameras(self) -> None:
         saved_network_sources = [
@@ -311,11 +322,10 @@ class MainWindow(QMainWindow):
         self._clear_camera_cards()
         if not devices and not saved_network_sources:
             assert self._camera_layout is not None
-            self._camera_layout.addWidget(
-                muted(
-                    "No cameras found. Connect a local camera or add a network stream."
-                )
+            self._camera_empty = muted(
+                "No cameras found. Connect a local camera or add a network stream."
             )
+            self._camera_layout.addWidget(self._camera_empty)
         for device in devices:
             self._add_camera_card(
                 device.index, device.index, device.name, f"Device {device.index}"
@@ -328,8 +338,6 @@ class MainWindow(QMainWindow):
                 f"Network Camera · {parsed.hostname or 'Stream'}",
                 "Network",
             )
-        assert self._camera_layout is not None
-        self._camera_layout.addStretch(1)
         self.statusBar().showMessage(
             f"Camera scan complete · {len(devices)} usable device(s) found"
         )
