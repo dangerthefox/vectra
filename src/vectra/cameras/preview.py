@@ -22,6 +22,7 @@ class CameraPreviewWorker(QThread):
     """Capture frames off the GUI thread and retry transient network failures."""
 
     frame_ready = Signal(QImage)
+    raw_frame_ready = Signal(object)
     frame_timestamped = Signal(str, int)
     error_occurred = Signal(str)
     connection_changed = Signal(str)
