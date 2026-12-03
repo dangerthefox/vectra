@@ -58,7 +58,7 @@ class MultiCameraPoseEngine:
                     camera_id,(float(x),float(y)),float(np.clip(score,0,1)),
                     self.projections[camera_id],
                 ))
-        joints,confidence,residuals=triangulate_skeleton(observations)
+        joints,confidence,residuals=triangulate_skeleton(\n            observations,self.min_confidence,self.max_reprojection_error\n        )
         return {
             "joints_3d":joints,
             "fbt":map_coco_to_fbt(joints),
