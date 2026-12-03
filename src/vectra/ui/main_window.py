@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -117,13 +119,22 @@ class MainWindow(QMainWindow):
     def _camera_panel(self) -> QFrame:
         panel, layout = make_panel("Camera Feeds")
         layout.addWidget(muted("LOCAL DEVICES · USB / UVC"))
-        self._camera_layout = QVBoxLayout()
+        camera_scroll = QScrollArea()
+        camera_scroll.setWidgetResizable(True)
+        camera_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        camera_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        camera_content = QWidget()
+        self._camera_layout = QVBoxLayout(camera_content)
+        self._camera_layout.setContentsMargins(0, 0, 0, 0)
+        self._camera_layout.setSpacing(10)
         self._camera_empty = muted(
             "No cameras discovered yet. Connect a camera, then scan for devices."
         )
         self._camera_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._camera_layout.addWidget(self._camera_empty)
-        layout.addLayout(self._camera_layout, 1)
+        self._camera_layout.addStretch(1)
+        camera_scroll.setWidget(camera_content)
+        layout.addWidget(camera_scroll, 1)
         scan_button = QPushButton("Scan for Cameras")
         scan_button.setObjectName("Primary")
         scan_button.clicked.connect(self._scan_cameras)
@@ -242,6 +253,10 @@ class MainWindow(QMainWindow):
             )
         for device in devices:
             card = QFrame()
+            card.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+            )
+            card.setMaximumHeight(205)
             card.setStyleSheet(
                 "background-color: #11151b; border: 1px solid #303744; border-radius: 6px;"
             )
@@ -250,7 +265,10 @@ class MainWindow(QMainWindow):
             card_layout.addWidget(name)
             preview = QLabel("Preview stopped")
             preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            preview.setMinimumHeight(112)
+            preview.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+            )
+            preview.setFixedHeight(112)
             preview.setStyleSheet(
                 "background: #090b0e; color: #737d8d; border: 1px solid #252b35;"
             )
