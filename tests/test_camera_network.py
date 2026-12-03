@@ -5,6 +5,7 @@ import pytest
 from vectra.cameras.network import (
     NetworkCameraProfile,
     NetworkCameraStore,
+    discover_https_certificate_sha256,
     validate_stream_url,
 )
 
@@ -75,3 +76,9 @@ def test_schema_one_profiles_still_load_without_fingerprint(tmp_path: Path) -> N
     )
     profile = NetworkCameraStore(path).load()[0]
     assert profile.sha256_fingerprint is None
+
+
+
+def test_certificate_discovery_requires_https() -> None:
+    with pytest.raises(ValueError, match="HTTPS"):
+        discover_https_certificate_sha256("http://camera.local/mjpeg")
