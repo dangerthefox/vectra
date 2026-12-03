@@ -353,8 +353,15 @@ class MainWindow(QMainWindow):
             self.live_pose_button.setText("Start Real Tracking")
             self.statusBar().showMessage("Live pose tracking stopped")
             return
+        if len(self._camera_cards) < 2:
+            QMessageBox.information(
+                self,
+                "Two live cameras required",
+                "Scan for cameras or add at least two live USB/network cameras before starting 3D tracking.",
+            )
+            return
         selected,_=QFileDialog.getOpenFileName(
-            self,"Load multi-camera calibration",str(config.calibrations_dir),
+            self,"Load completed multi-camera calibration",str(config.calibrations_dir),
             "Vectra calibration (*.json)"
         )
         if not selected:
