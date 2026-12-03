@@ -29,23 +29,28 @@ Launch the studio:
 
 On startup, Vectra displays its branded 10-second splash screen. The first launch then opens Configure Vectra so you can choose recordings, exports, calibration and model folders. These paths are saved in the per-user settings file and can be changed later from Project Explorer → Configure Storage Paths.
 
-## OpenPose tracking backend
+## Switchable pose engines
 
-Vectra's live multi-camera tracker now uses **OpenPose BODY_25** through its native Python API. The adapter maps OpenPose's BODY_25 detections into Vectra's current COCO-17 triangulation interface; the additional foot landmarks are retained as a future skeleton/IK extension.
+Vectra exposes four selectable pose engines in the Inspector. Select the engine before starting tracking; the selection is saved between launches. All adapters return COCO-17 pixel keypoints so Vectra can keep the same calibrated multi-camera triangulation, skeleton mapping and VR output path.
 
-OpenPose is a native C++/Caffe application, not a normal pip dependency. Vectra requires an OpenPose build with **BUILD_PYTHON=ON**, built for the exact Python interpreter and architecture used to launch Vectra. The official Windows portable demo alone is not sufficient because it does not provide the Python binding Vectra needs.
+| Engine | Install / setup | Notes |
+|---|---|---|
+| **OpenPose BODY_25** | Native OpenPose build with `BUILD_PYTHON=ON`; select its root using **Configure Selected Pose Engine** | Maps BODY_25 into COCO-17. Requires native Python bindings built for the exact Python interpreter and BODY_25 weights. |
+| **MediaPipe Pose** | `python -m pip install -e ".[mediapipe]"`; download the official `pose_landmarker_full.task` asset and select it in Vectra | Uses the Tasks Pose Landmarker API and maps its 33 landmarks to COCO-17. |
+| **RTMPose (MMPose)** | Install a compatible PyTorch, MMCV and MMPose build using the official MMPose installation guide | Uses the RTMPose-M COCO model through `MMPoseInferencer`; model weights may be downloaded by MMPose on first use. MMCV/PyTorch wheels must match the installed Python and CUDA runtime. |
+| **Ultralytics YOLO Pose** | `python -m pip install -e ".[pose]"`; choose a `.pt` pose model using **Configure Selected Pose Engine** | Existing YOLO pose path, retained as an option and fallback. |
 
-1. Build or install OpenPose for Windows and enable `BUILD_PYTHON=ON` in CMake.
-2. Ensure the BODY_25 model exists at `<OpenPose root>\\models\\pose\\body_25\\pose_iter_584000.caffemodel`.
-3. In Vectra, click **Configure OpenPose Installation** and select the OpenPose root folder. The expected default Python binding location is `<root>\\build\\python\\openpose\\Release`.
-4. If your build uses different locations, set `OPENPOSE_PYTHON_PATH` and/or `OPENPOSE_MODEL_FOLDER` before launching Vectra. `OPENPOSE_ROOT` can also override the selected root.
+For MediaPipe and YOLO, install optional dependencies into the same Python environment used to launch Vectra. For OpenPose, set `OPENPOSE_ROOT`, `OPENPOSE_PYTHON_PATH` and/or `OPENPOSE_MODEL_FOLDER` if the build uses non-default paths.
 
-Official guides:
+Official setup references:
 - [OpenPose Windows installation](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/installation/0_index.md)
 - [OpenPose Python API and BUILD_PYTHON instructions](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/03_python_api.md)
-- [OpenPose BODY_25 model details](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/01_demo.md)
+- [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker)
+- [MMPose installation](https://mmpose.readthedocs.io/en/latest/installation.html)
+- [MMPose inference](https://mmpose.readthedocs.io/en/latest/user_guides/inference.html)
+- [Ultralytics pose task](https://docs.ultralytics.com/tasks/pose/)
 
-**License notice:** the upstream OpenPose repository describes its license as non-commercial research use. Review the [official license](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/LICENSE) and obtain appropriate permission before any commercial use or redistribution.
+**OpenPose license notice:** the upstream OpenPose repository describes its license as non-commercial research use. Review the [official license](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/LICENSE) and obtain appropriate permission before any commercial use or redistribution.
 
 ## Current workspace
 
@@ -57,8 +62,8 @@ Official guides:
 - Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Orbitable OpenGL 3D skeleton viewport with floor grid and axes
 - Multi-camera shared-marker extrinsics wizard and calibrated projection profile generation
-- Calibrated multi-camera YOLO-Pose reconstruction, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
-- Background YOLO11-Pose model manager with Nano/Small/Medium/Large/XLarge downloads, progress reporting, local model selection, and cancellation
+- Calibrated multi-camera reconstruction with switchable OpenPose, MediaPipe, RTMPose and YOLO pose engines, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
+- Persistent pose-engine selector and per-engine model / installation configuration
 - VRChat OSC tracker output, optional local HTTP skeleton relay for game clients, IMU UDP input, and JSONL/CSV/BVH take recording/playback
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
