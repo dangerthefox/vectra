@@ -8,7 +8,8 @@ import re
 import cv2
 import numpy as np
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout,
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QDoubleSpinBox, QVBoxLayout,
 )
 
 from vectra.calibration.charuco import ArucoMarkerConfig, CameraIntrinsics
@@ -63,15 +64,26 @@ class ExtrinsicsWizardDialog(QDialog):
         self.setWindowTitle("Vectra · Multi-Camera Extrinsics")
         self.resize(700, 330)
         layout = QVBoxLayout(self)
-        instructions = QLabel(
-            "Keep both cameras fixed. Show the same 20 cm ArUco marker to every camera. "
-            "Capture it in at least 8 different positions and angles across the shared "
-            "tracking area. Move the marker between captures; do not move the cameras. "
-            "Each capture is accepted only when camera frame timestamps are within "
-            f"{self.MAX_FRAME_SKEW_MS:.0f} ms."
+        marker_size_row = QHBoxLayout()
+        marker_size_row.addWidget(QLabel("ArUco marker side length:"))
+        self.marker_length_input = QDoubleSpinBox()
+        self.marker_length_input.setRange(0.1, 200.0)
+        self.marker_length_input.setDecimals(2)
+        self.marker_length_input.setSingleStep(0.25)
+        self.marker_length_input.setSuffix(" in")
+        self.marker_length_input.setValue(self.marker_config.marker_length * 39.37007874015748)
+        self.marker_length_input.setToolTip(
+            "Measure the black ArUco square itself, outside edge to outside edge."
         )
-        instructions.setWordWrap(True)
-        layout.addWidget(instructions)
+        self.marker_length_input.valueChanged.connect(self._update_marker_config)
+        marker_size_row.addWidget(self.marker_length_input)
+        marker_size_row.addStretch(1)
+        layout.addLayout(marker_size_row)
+
+        self.instructions = QLabel()
+        self.instructions.setWordWrap(True)
+        self._update_marker_config(self.marker_length_input.value())
+        layout.addWidget(self.instructions)
         self.status = QLabel("Connecting to cameras…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -121,6 +133,25 @@ class ExtrinsicsWizardDialog(QDialog):
 
     def _update_status(self, name, state):
         self.status.setText(f"{name}: {state}")
+
+    def _update_marker_config(self, inches: float) -> None:
+        """Apply the user-measured marker side length to every extrinsic solve."""
+        marker_length_m = float(inches) / 39.37007874015748
+        self.marker_config = ArucoMarkerConfig(
+            marker_length=marker_length_m,
+            marker_id=self.marker_config.marker_id,
+            dictionary_id=self.marker_config.dictionary_id,
+        )
+        if hasattr(self, "instructions"):
+            self.instructions.setText(
+                f"Keep both cameras fixed. Show the same {float(inches):.2f} in "
+                "ArUco marker to every camera. Measure the black square itself, "
+                "outside edge to outside edge. Capture it in at least 8 different "
+                "positions and angles across the shared tracking area. Move the "
+                "marker between captures; do not move the cameras. Each capture is "
+                f"accepted only when camera frame timestamps are within "
+                f"{self.MAX_FRAME_SKEW_MS:.0f} ms."
+            )
 
     def _scaled_intrinsics(self, camera_id, frame):
         matrix, distortion, (cal_width, cal_height) = self.intrinsics[camera_id]
