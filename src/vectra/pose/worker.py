@@ -102,7 +102,7 @@ class PoseTrackingWorker(QThread):
                 synchronized = self._synchronizer.pop_synchronized(now_ns)
                 counts = dict(self._frame_counts)
                 last_received = dict(self._last_received)
-                sync_diagnostics = self._synchronizer.diagnostics()
+                sync_diagnostics = self._synchronizer.diagnostics(now_ns)
 
             now = time.monotonic()
             if synchronized is None and now - last_report >= 1.0:
@@ -142,6 +142,13 @@ class PoseTrackingWorker(QThread):
                     self._consecutive_errors = 0
                     result["timestamp"] = time.monotonic()
                     result["camera_frame_skew_ms"] = round(skew_ms, 2)
+                    result["camera_frame_skew_semantics"] = (
+                        "PC frame-read-return timestamp difference; not sensor capture-time sync"
+                    )
+                    result["camera_frame_queue_age_ms"] = {
+                        camera_id: round(max(0, now_ns - packet.timestamp_ns) / 1e6, 2)
+                        for camera_id, packet in synchronized.items()
+                    }
                     result["camera_frame_sequences"] = {
                         camera_id: packet.sequence
                         for camera_id, packet in synchronized.items()
