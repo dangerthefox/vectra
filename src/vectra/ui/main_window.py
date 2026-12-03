@@ -146,6 +146,13 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(splitter, 1)
         self.setCentralWidget(root)
 
+    def _open_setup_dialog(self) -> None:
+        from vectra.ui.setup_dialog import SetupDialog
+
+        dialog = SetupDialog(self)
+        if dialog.exec():
+            self.statusBar().showMessage("Storage locations saved · restart Vectra to reload model selection")
+
     def _project_panel(self) -> QFrame:
         panel, layout = make_panel("Project Explorer")
         layout.addWidget(muted("PROJECT"))
@@ -161,6 +168,9 @@ class MainWindow(QMainWindow):
         import_cameras_button = QPushButton("Import Cameras · JSON")
         import_cameras_button.clicked.connect(self._import_camera_setup)
         layout.addWidget(import_cameras_button)
+        configure_button = QPushButton("Configure Storage Paths…")
+        configure_button.clicked.connect(self._open_setup_dialog)
+        layout.addWidget(configure_button)
         export_button = QPushButton("Open Exports Folder")
         export_button.clicked.connect(self._open_exports_folder)
         layout.addWidget(export_button)
