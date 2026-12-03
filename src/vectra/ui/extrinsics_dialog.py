@@ -4,10 +4,11 @@ from __future__ import annotations
 from dataclasses import asdict
 from pathlib import Path
 import re
+import time
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
@@ -108,9 +109,22 @@ class ExtrinsicsWizardDialog(QDialog):
         self.instructions.setWordWrap(True)
         self._update_marker_config(self.marker_length_input.value())
         layout.addWidget(self.instructions)
+        self.diagnostics = QLabel("Camera diagnostics: waiting for live frames…")
+        self.diagnostics.setWordWrap(True)
+        self.diagnostics.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.diagnostics.setStyleSheet(
+            "background: #151b24; color: #d8e0eb; padding: 8px; "
+            "border: 1px solid #303946; border-radius: 4px;"
+        )
+        layout.addWidget(self.diagnostics)
+
         self.status = QLabel("Connecting to cameras…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.diagnostics_timer = QTimer(self)
+        self.diagnostics_timer.setInterval(350)
+        self.diagnostics_timer.timeout.connect(self._refresh_diagnostics)
+        self.diagnostics_timer.start()
 
         actions = QHBoxLayout()
         self.capture_button = QPushButton(f"Capture Pose (0/{self.MINIMUM_CAPTURES})")
@@ -158,15 +172,54 @@ class ExtrinsicsWizardDialog(QDialog):
             ))
         ready = len(self.latest_packets)
         self.capture_button.setEnabled(ready == len(self.cameras))
-        if ready == len(self.cameras):
-            stamps = [self.latest_packets[key].timestamp_ns for key, *_ in self.cameras]
+        if ready < len(self.cameras):
+            self.status.setText(f"Waiting for frames · {ready}/{len(self.cameras)} cameras")
+
+    def _refresh_diagnostics(self):
+        """Show live marker visibility, frame age, and host-arrival skew."""
+        now_ns = time.monotonic_ns()
+        lines = ["LIVE CALIBRATION CHECKS"]
+        stamps = []
+        ready = 0
+        for camera_id, _source, name, _fingerprint in self.cameras:
+            packet = self.latest_packets.get(camera_id)
+            if packet is None or packet.frame is None:
+                lines.append(f"{name}: NO FRAME — check the IP Webcam stream/connection")
+                continue
+            ready += 1
+            age_ms = max(0.0, (now_ns - packet.timestamp_ns) / 1_000_000.0)
+            stamps.append(packet.timestamp_ns)
+            frame = packet.frame
+            try:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                _corners, marker_ids, _ = self.detector.detectMarkers(gray)
+                found = marker_ids is not None and self.marker_config.marker_id in marker_ids.reshape(-1)
+                marker_text = (
+                    f"MARKER ID {self.marker_config.marker_id} VISIBLE"
+                    if found else f"MARKER ID {self.marker_config.marker_id} NOT FOUND"
+                )
+            except cv2.error:
+                marker_text = "MARKER CHECK FAILED"
+            freshness = "FRESH" if age_ms <= 500 else "STALE"
+            lines.append(
+                f"{name}: {marker_text} · frame {frame.shape[1]}×{frame.shape[0]} · "
+                f"{freshness} ({age_ms:.0f} ms old)"
+            )
+        if len(stamps) == len(self.cameras):
             skew_ms = (max(stamps) - min(stamps)) / 1_000_000.0
-            self.status.setText(
-                f"Live frames ready · pair skew {skew_ms:.1f} ms · "
-                f"{len(self.pose_samples)}/{self.MINIMUM_CAPTURES} poses captured"
+            sync = "WITHIN LIMIT" if skew_ms <= self.MAX_FRAME_SKEW_MS else "OVER LIMIT"
+            lines.append(
+                f"Pair skew: {skew_ms:.1f} ms — {sync} "
+                f"(capture limit {self.MAX_FRAME_SKEW_MS:.0f} ms; PC receive-time, not sensor sync)"
             )
         else:
-            self.status.setText(f"Waiting for frames · {ready}/{len(self.cameras)} cameras")
+            lines.append(f"Pair skew: unavailable · frames ready {ready}/{len(self.cameras)}")
+        lines.append(
+            f"Accepted poses: {len(self.pose_samples)}/{self.MINIMUM_CAPTURES} · "
+            "keep phones fixed; move the marker between captures"
+        )
+        lines.append("The complete black marker border must be visible in every camera.")
+        self.diagnostics.setText("\n".join(lines))
 
     def _update_status(self, name, state):
         self.status.setText(f"{name}: {state}")
@@ -235,14 +288,17 @@ class ExtrinsicsWizardDialog(QDialog):
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                 marker_corners, marker_ids, _ = self.detector.detectMarkers(gray)
                 if marker_ids is None:
-                    raise ValueError(f"Marker not detected in {name}.")
+                    raise ValueError(
+                        f"MARKER NOT VISIBLE in {name}: show the complete black square and all four borders."
+                    )
                 matches = [
                     index for index, marker_id in enumerate(marker_ids.reshape(-1))
                     if int(marker_id) == self.marker_config.marker_id
                 ]
                 if not matches:
                     raise ValueError(
-                        f"Marker ID {self.marker_config.marker_id} is not visible in {name}."
+                        f"WRONG/UNREADABLE MARKER in {name}: expected ArUco ID "
+                        f"{self.marker_config.marker_id}; check glare, blur and full border visibility."
                     )
                 image_points = np.asarray(
                     marker_corners[matches[0]], dtype=np.float32
@@ -353,6 +409,7 @@ class ExtrinsicsWizardDialog(QDialog):
         self.status.setText(f"Validated multi-pose calibration saved: {destination}")
 
     def closeEvent(self, event):
+        self.diagnostics_timer.stop()
         for worker in self.workers:
             worker.stop()
         super().closeEvent(event)
