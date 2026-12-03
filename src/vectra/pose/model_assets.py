@@ -1,0 +1,115 @@
+"""Verified, cacheable downloads for optional pose-model assets."""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+
+OPENPOSE_BODY25_URL = (
+    "https://posefs1.perception.cs.cmu.edu/OpenPose/models/"
+    "pose/body_25/pose_iter_584000.caffemodel"
+)
+OPENPOSE_BODY25_SHA256 = "44e3d7ebd8c8b62d4366d67127f1b562611a9e8fd0f4f3cdeeb4bb4a6ed12be6"
+MEDIAPIPE_FULL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+    "pose_landmarker_full/float16/1/pose_landmarker_full.task"
+)
+MEDIAPIPE_FULL_SHA256 = "4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad"
+YOLO11N_POSE_URL = (
+    "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n-pose.pt"
+)
+YOLO11N_POSE_MD5 = "475cd7f66ff9f02e47cf6546bcab42a7"
+
+
+def _digest(path: Path, algorithm: str) -> str:
+    hasher = hashlib.new(algorithm)
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def download_model(
+    url: str,
+    destination: str | Path,
+    *,
+    sha256: str | None = None,
+    md5: str | None = None,
+    min_bytes: int = 1024,
+    timeout: int = 60,
+) -> Path:
+    """Download a model atomically and verify its size and optional digest."""
+    target = Path(destination).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    expected = sha256 or md5
+    algorithm = "sha256" if sha256 else "md5"
+    if target.is_file() and target.stat().st_size >= min_bytes:
+        if expected is None or _digest(target, algorithm).lower() == expected.lower():
+            return target
+        target.unlink()
+
+    temporary_name: str | None = None
+    try:
+        request = Request(url, headers={"User-Agent": "Vectra-Mocap/0.1 model-asset-manager"})
+        with urlopen(request, timeout=timeout) as response:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", prefix=f".{target.name}.", suffix=".part",
+                dir=target.parent, delete=False
+            ) as output:
+                temporary_name = output.name
+                total = 0
+                while chunk := response.read(1024 * 1024):
+                    output.write(chunk)
+                    total += len(chunk)
+                output.flush()
+                os.fsync(output.fileno())
+        temporary = Path(temporary_name)
+        if total < min_bytes:
+            raise RuntimeError(
+                f"Downloaded file is too small ({total} bytes); expected at least {min_bytes}."
+            )
+        if expected is not None:
+            actual = _digest(temporary, algorithm).lower()
+            if actual != expected.lower():
+                raise RuntimeError(
+                    f"Model checksum mismatch for {target.name}: expected {expected}, got {actual}."
+                )
+        os.replace(temporary, target)
+        return target
+    except (OSError, URLError, RuntimeError) as error:
+        if temporary_name:
+            Path(temporary_name).unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Could not download model asset from {url} to {target}: {error}"
+        ) from error
+
+
+def ensure_openpose_body25(model_folder: str | Path) -> Path:
+    return download_model(
+        OPENPOSE_BODY25_URL,
+        Path(model_folder) / "pose/body_25/pose_iter_584000.caffemodel",
+        sha256=OPENPOSE_BODY25_SHA256,
+        min_bytes=100 * 1024 * 1024,
+    )
+
+
+def ensure_mediapipe_full(destination: str | Path) -> Path:
+    return download_model(
+        MEDIAPIPE_FULL_URL,
+        destination,
+        sha256=MEDIAPIPE_FULL_SHA256,
+        min_bytes=8 * 1024 * 1024,
+    )
+
+
+def ensure_yolo11n_pose(destination: str | Path) -> Path:
+    return download_model(
+        YOLO11N_POSE_URL,
+        destination,
+        md5=YOLO11N_POSE_MD5,
+        min_bytes=5 * 1024 * 1024,
+    )
