@@ -916,7 +916,9 @@ class MainWindow(QMainWindow):
     def _preview_finished(self, source: int | str) -> None:
         self._preview_workers.pop(source, None)
         self.synchronizer.remove(str(source))
-        card_key = source if isinstance(source, int) else f"network:{source}"
+        card_key = source if isinstance(source, int) else (
+            source if source in self._recorded_clips else f"network:{source}"
+        )
         card_data = self._camera_cards.get(card_key)
         if card_data is not None:
             _card, _preview, toggle = card_data
