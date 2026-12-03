@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+from threading import Event
 
 import cv2
 from PySide6.QtCore import QThread, Signal
@@ -18,10 +18,10 @@ class CameraPreviewWorker(QThread):
     def __init__(self, device_index: int, parent=None) -> None:
         super().__init__(parent)
         self.device_index = device_index
-        self._running = False
+        self._running = Event()
+        self._running.set()
 
     def run(self) -> None:
-        self._running = True
         capture = cv2.VideoCapture(self.device_index, cv2.CAP_ANY)
         try:
             if not capture.isOpened():
@@ -31,7 +31,7 @@ class CameraPreviewWorker(QThread):
                 return
 
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            while self._running:
+            while self._running.is_set():
                 ok, frame = capture.read()
                 if not ok:
                     self.error_occurred.emit(
@@ -52,10 +52,10 @@ class CameraPreviewWorker(QThread):
                 self.msleep(1)
         finally:
             capture.release()
-            self._running = False
+            self._running.clear()
 
     def stop(self) -> None:
         """Request capture shutdown and wait for the device handle to release."""
-        self._running = False
+        self._running.clear()
         if self.isRunning():
-            self.wait(2000)
+            self.wait(2500)
