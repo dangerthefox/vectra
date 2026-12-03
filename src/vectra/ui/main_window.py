@@ -1,6 +1,7 @@
 """Main Vectra motion-capture studio workspace."""
 
 from PySide6.QtCore import Qt
+import ssl
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -23,7 +24,12 @@ from PySide6.QtWidgets import (
 from loguru import logger
 
 from vectra.cameras.manager import CameraManager
-from vectra.cameras.network import NetworkCameraProfile, NetworkCameraStore
+from vectra.cameras.network import (
+    NetworkCameraProfile,
+    NetworkCameraStore,
+    discover_https_certificate_sha256,
+    validate_stream_url,
+)
 from vectra.cameras.preview import CameraPreviewWorker
 from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
@@ -247,7 +253,7 @@ class MainWindow(QMainWindow):
         self._refresh_project_camera_list()
 
     def _add_network_camera(self) -> None:
-        """Collect a network camera's name, stream URL, and optional TLS pin together."""
+        """Collect a camera name and URL, discovering HTTPS certificate pins automatically."""
         dialog = QDialog(self)
         dialog.setWindowTitle("Add Network Camera")
         dialog.setMinimumWidth(520)
@@ -256,19 +262,12 @@ class MainWindow(QMainWindow):
         name_edit.setPlaceholderText("e.g. Front camera")
         url_edit = QLineEdit()
         url_edit.setPlaceholderText("https://camera.local/mjpeg")
-        fingerprint_edit = QLineEdit()
-        fingerprint_edit.setPlaceholderText("64 hex characters (colons accepted)")
-        fingerprint_edit.setToolTip(
-            "SHA-256 fingerprint of the HTTPS server certificate. Required for pinned HTTPS MJPEG."
-        )
         form.addRow("Camera name", name_edit)
         form.addRow("Stream URL", url_edit)
-        form.addRow("Certificate SHA-256", fingerprint_edit)
-        hint = muted(
-            "For HTTPS MJPEG, enter the camera certificate fingerprint. "
-            "Vectra verifies it before accepting any preview frames."
+        form.addRow(
+            muted("For HTTPS MJPEG streams, Vectra automatically discovers and saves the "
+                  "server certificate SHA-256 when you add the camera.")
         )
-        form.addRow(hint)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
@@ -278,11 +277,17 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
+            clean_url = validate_stream_url(url_edit.text())
+            fingerprint = None
+            if clean_url.lower().startswith("https://"):
+                self.statusBar().showMessage("Discovering HTTPS camera certificate…")
+                fingerprint = discover_https_certificate_sha256(clean_url)
             profile = NetworkCameraProfile.create(
-                name_edit.text(), url_edit.text(), fingerprint_edit.text()
+                name_edit.text(), clean_url, fingerprint
             )
-        except ValueError as error:
-            QMessageBox.warning(self, "Invalid camera", str(error))
+        except (ValueError, OSError, RuntimeError, ssl.SSLError) as error:
+            QMessageBox.warning(self, "Could not add camera", str(error))
+            self.statusBar().showMessage("Network camera was not added")
             return
         if any(item.url == profile.url for item in self._network_profiles):
             self.statusBar().showMessage("That network camera is already saved")
