@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QLineEdit,
+    QInputDialog,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -41,6 +42,7 @@ from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.ui.viewport import SkeletonViewport
 from vectra.ui.popout import CameraPopoutWindow
+from vectra.ui.calibration_dialog import CalibrationWizardDialog
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -219,6 +221,9 @@ class MainWindow(QMainWindow):
             group_layout.addWidget(muted(body))
             layout.addWidget(group)
         layout.addStretch(1)
+        calibration_button = QPushButton("ChArUco Calibration Wizard")
+        calibration_button.clicked.connect(self._open_calibration_wizard)
+        layout.addWidget(calibration_button)
         self.start_button = QPushButton("Start Live Session")
         self.start_button.setObjectName("Primary")
         self.start_button.setText("Start Demo Tracking")
@@ -243,6 +248,23 @@ class MainWindow(QMainWindow):
         zero_button.clicked.connect(self._send_zero)
         layout.addWidget(zero_button)
         return panel
+
+    def _open_calibration_wizard(self) -> None:
+        if not self._camera_cards:
+            QMessageBox.information(self, "No camera", "Scan for a camera or add a network camera first.")
+            return
+        choices=[]
+        for key in self._camera_cards:
+            source=key if isinstance(key,int) else str(key).removeprefix("network:")
+            profile=self._network_by_url.get(source) if isinstance(source,str) else None
+            label=profile.name if profile else (f"USB Camera {source+1}" if isinstance(source,int) else str(source))
+            choices.append((label,source,profile.sha256_fingerprint if profile else None))
+        selected,ok=QInputDialog.getItem(self,"Choose calibration camera","Camera", [item[0] for item in choices],0,False)
+        if not ok:
+            return
+        _label,source,fingerprint=next(item for item in choices if item[0]==selected)
+        dialog=CalibrationWizardDialog(source,selected,config.calibrations_dir,self,fingerprint)
+        dialog.exec()
 
     def _toggle_tracking(self) -> None:
         if self._session_started:
