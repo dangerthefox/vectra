@@ -1,4 +1,4 @@
-"""Calibrated multi-camera YOLO pose inference and 3D reconstruction."""
+"""Calibrated multi-camera pose inference and 3D reconstruction."""
 from __future__ import annotations
 
 from typing import Protocol
@@ -8,7 +8,6 @@ import numpy as np
 
 from vectra.calibration.profile import CalibrationProfile
 from vectra.fusion.triangulation import CameraObservation, triangulate_skeleton
-from vectra.pose.estimator import PoseEstimator
 from vectra.skeleton.solver import (
     COCO_KEYPOINTS,
     estimate_tracker_rotations,
