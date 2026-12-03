@@ -117,7 +117,8 @@ class MultiCameraPoseEngine:
         observations: dict[str, list[CameraObservation]] = {
             name: [] for name in COCO_KEYPOINTS
         }
-        people: dict[str, int] = {}\n        camera_report: dict[str, dict] = {}
+        people: dict[str, int] = {}
+        camera_report: dict[str, dict] = {}
 
         for camera_id, frame in frames.items():
             if camera_id not in self.projections or frame is None:
@@ -134,6 +135,11 @@ class MultiCameraPoseEngine:
             )
             person = locked or max(detections, key=lambda item: item.confidence)
             people[camera_id] = person.person_id
+            camera_report[camera_id] = {
+                "person_id": int(person.person_id),
+                "person_confidence": round(float(person.confidence), 3),
+                "frame_size": [int(frame.shape[1]), int(frame.shape[0])],
+            }
 
             keypoints = np.asarray(person.keypoints, dtype=np.float64)
             if keypoints.shape[0] != 17 or keypoints.shape[1] < 3:
@@ -159,11 +165,17 @@ class MultiCameraPoseEngine:
                     )
                 )
 
+        joint_diagnostics: dict[str, dict] = {}
         joints, confidence, residuals = triangulate_skeleton(
             observations,
             self.min_confidence,
             self.max_reprojection_error,
+            diagnostics=joint_diagnostics,
         )
+        reason_counts: dict[str, int] = {}
+        for detail in joint_diagnostics.values():
+            reason = detail["reason"]
+            reason_counts[reason] = reason_counts.get(reason, 0) + 1
         fbt = map_coco_to_fbt(joints)
         return {
             "joints_3d": joints,
@@ -172,4 +184,11 @@ class MultiCameraPoseEngine:
             "confidence": confidence,
             "reprojection_error_px": residuals,
             "selected_people": people,
+            "camera_diagnostics": camera_report,
+            "joint_diagnostics": joint_diagnostics,
+            "rejection_counts": reason_counts,
+            "tracking_thresholds": {
+                "min_confidence": self.min_confidence,
+                "max_reprojection_error_px": self.max_reprojection_error,
+            },
         }
