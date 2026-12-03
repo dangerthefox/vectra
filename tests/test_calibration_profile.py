@@ -49,3 +49,42 @@ def test_extrinsics_validate_shapes() -> None:
             rotation_matrix=[[1.0, 0.0], [0.0, 1.0]],
             translation_vector=[0.0, 0.0, 0.0],
         )
+
+
+
+def test_profile_rejects_template_marker() -> None:
+    payload = {
+        "_template_only": True,
+        "version": 1,
+        "name": "Template",
+        "board_config": {},
+        "cameras": {},
+    }
+    with pytest.raises(ValueError, match="uncalibrated template"):
+        CalibrationProfile.from_dict(payload)
+
+
+def test_profile_rejects_null_intrinsic_template_fields() -> None:
+    payload = {
+        "version": 1,
+        "name": "Incomplete",
+        "board_config": {},
+        "cameras": {
+            "usb:0": {
+                "intrinsics": {
+                    "schema_version": 1,
+                    "image_width": None,
+                    "image_height": None,
+                    "camera_matrix": None,
+                    "distortion_coefficients": None,
+                    "reprojection_error": None,
+                    "samples_used": None,
+                    "calibrated_at": None,
+                },
+                "rotation_matrix": None,
+                "translation_vector": None,
+            }
+        },
+    }
+    with pytest.raises(ValueError, match="empty template fields"):
+        CalibrationProfile.from_dict(payload)
