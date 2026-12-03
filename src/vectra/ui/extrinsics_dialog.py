@@ -62,16 +62,20 @@ class ExtrinsicsWizardDialog(QDialog):
         layout.addLayout(actions)
         for camera_id,source,name,fingerprint in cameras:
             worker=CameraPreviewWorker(source,self,sha256_fingerprint=fingerprint)
-            worker.raw_frame_ready.connect(lambda frame,key=camera_id:self.latest_frames.__setitem__(key,frame))
+            worker.raw_frame_ready.connect(lambda frame,key=camera_id:self._store_frame(key,frame))
             worker.connection_changed.connect(lambda state,key=name:self._update_status(key,state))
             worker.error_occurred.connect(lambda message:self.status.setText(message))
             self.workers.append(worker)
             worker.start()
 
-    def _update_status(self,name,state):
+    def _store_frame(self,camera_id,frame):
+        self.latest_frames[camera_id]=frame
         ready=len(self.latest_frames)
-        self.status.setText(f"{name}: {state} · latest frames from {ready}/{len(self.cameras)} cameras")
+        self.status.setText(f"Latest frames from {ready}/{len(self.cameras)} cameras")
         self.capture_button.setEnabled(ready==len(self.cameras))
+
+    def _update_status(self,name,state):
+        self.status.setText(f"{name}: {state}")
 
     def save_board(self):
         destination=self.output_dir/"charuco_board.png"
@@ -108,7 +112,7 @@ class ExtrinsicsWizardDialog(QDialog):
             camera_profiles={
                 camera_id:CameraCalibration(
                     intrinsics=CameraIntrinsics.load_json(
-                        self.output_dir/(re.sub(r"[^a-zA-Z0-9_-]+","_",name).strip("_") or "camera")+"_intrinsics.json"
+                        self.output_dir/f"{(re.sub(r'[^a-zA-Z0-9_-]+','_',name).strip('_') or 'camera')}_intrinsics.json"
                     ),
                     rotation_matrix=poses[camera_id].rotation.astype(float).tolist(),
                     translation_vector=poses[camera_id].translation.astype(float).tolist(),
