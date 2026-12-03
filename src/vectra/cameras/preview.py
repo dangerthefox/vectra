@@ -17,6 +17,7 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
 from vectra.cameras.network import normalize_sha256_fingerprint
+from vectra.backend.synchronization import FramePacket
 
 
 class CameraPreviewWorker(QThread):
@@ -24,6 +25,7 @@ class CameraPreviewWorker(QThread):
 
     frame_ready = Signal(QImage)
     raw_frame_ready = Signal(object)
+    frame_packet_ready = Signal(object)
     frame_timestamped = Signal(str, object)
     error_occurred = Signal(str)
     connection_changed = Signal(str)
@@ -57,6 +59,7 @@ class CameraPreviewWorker(QThread):
         self.capture_height = max(120, int(capture_height))
         self.capture_fps = max(1, int(capture_fps))
         self._running = Event()
+        self._frame_sequence = 0
         self._running.set()
 
     def _open_capture(self):
@@ -233,8 +236,11 @@ class CameraPreviewWorker(QThread):
         raise RuntimeError("MJPEG response did not provide a multipart boundary.")
 
     def _emit_frame(self, frame) -> None:
-        self.raw_frame_ready.emit(frame.copy())
         timestamp_ns = monotonic_ns()
+        self._frame_sequence += 1
+        packet = FramePacket(self.camera_id, frame.copy(), timestamp_ns, self._frame_sequence)
+        self.frame_packet_ready.emit(packet)
+        self.raw_frame_ready.emit(frame.copy())
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         height, width, channels = rgb.shape
         image = QImage(
