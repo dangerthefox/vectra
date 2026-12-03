@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Protocol
+import time
 
 import cv2
 import numpy as np
@@ -119,6 +120,7 @@ class MultiCameraPoseEngine:
         }
         people: dict[str, int] = {}
         camera_report: dict[str, dict] = {}
+        inference_ms = 0.0
 
         for camera_id, frame in frames.items():
             if camera_id not in self.projections or frame is None:
@@ -126,7 +128,9 @@ class MultiCameraPoseEngine:
             if frame.ndim not in (2, 3) or frame.size == 0:
                 continue
 
+            inference_started = time.perf_counter()
             detections = self.estimator.infer(frame)
+            inference_ms += (time.perf_counter() - inference_started) * 1000.0
             if not detections:
                 continue
             locked_id = self.locked_person_ids.get(camera_id)
@@ -187,6 +191,9 @@ class MultiCameraPoseEngine:
             "camera_diagnostics": camera_report,
             "joint_diagnostics": joint_diagnostics,
             "rejection_counts": reason_counts,
+            "pose_engine": getattr(self.estimator, "name", type(self.estimator).__name__),
+            "inference_provider": getattr(self.estimator, "provider", "framework default"),
+            "inference_ms": round(inference_ms, 2),
             "tracking_thresholds": {
                 "min_confidence": self.min_confidence,
                 "max_reprojection_error_px": self.max_reprojection_error,
