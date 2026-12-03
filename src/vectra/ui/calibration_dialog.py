@@ -90,7 +90,7 @@ class CalibrationWizardDialog(QDialog):
             return
         overlay=frame.copy()
         try:
-            marker_corners, marker_ids, charuco_corners, charuco_ids = (
+            marker_corners, marker_ids, marker_overlay_corners, marker_overlay_ids = (
                 self.session.detect_frame(frame)
             )
             marker_count = 0 if marker_ids is None else len(marker_ids)
@@ -100,8 +100,7 @@ class CalibrationWizardDialog(QDialog):
             self._last_corner_count = corner_count
             height, width = overlay.shape[:2]
             self.detection_status.setText(
-                f"ArUco detection: {corner_count} markers · "
-                f"{len(marker_ids) if marker_ids is not None else 0} ArUco markers · "
+                f"Detected {corner_count} ArUco markers · "
                 f"{width} × {height}"
             )
             if corner_count >= self.session.minimum_corners:
@@ -189,7 +188,7 @@ class CalibrationWizardDialog(QDialog):
 
     def save_board(self) -> None:
         selected, _ = QFileDialog.getSaveFileName(
-            self, "Save ArUco Board", str(self.output_dir / "aruco_gridboard.png"),
+            self, "Save ArUco GridBoard", str(self.output_dir / "aruco_gridboard.png"),
             "PNG image (*.png);;All files (*.*)"
         )
         if not selected:
