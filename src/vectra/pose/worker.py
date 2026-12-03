@@ -22,6 +22,7 @@ class PoseTrackingWorker(QThread):
         self._frames={}
         self._versions={}
         self._received_at={}
+        self._frame_counts={}
         self.max_frame_age_seconds=0.5
         self._running=threading.Event()
         self._running.set()
@@ -32,6 +33,7 @@ class PoseTrackingWorker(QThread):
             self._frames[camera_id]=frame
             self._versions[camera_id]=self._versions.get(camera_id,0)+1
             self._received_at[camera_id]=time.monotonic()
+            self._frame_counts[camera_id]=self._frame_counts.get(camera_id,0)+1
 
     def run(self) -> None:
         self.status_changed.emit("Loading YOLO pose model…")
@@ -42,6 +44,7 @@ class PoseTrackingWorker(QThread):
             return
         self.status_changed.emit("YOLO pose model ready · waiting for camera frames")
         processed={}
+        last_report=0.0
         while self._running.is_set():
             now=time.monotonic()
             with self._lock:
@@ -51,6 +54,28 @@ class PoseTrackingWorker(QThread):
                 }
                 frames={camera_id:self._frames[camera_id] for camera_id in fresh_ids}
                 versions={camera_id:self._versions[camera_id] for camera_id in fresh_ids}
+                counts=dict(self._frame_counts)
+                ages={
+                    camera_id: round(now-received_at, 2)
+                    for camera_id, received_at in self._received_at.items()
+                }
+            if now-last_report >= 1.0:
+                camera_states = [
+                    f"{camera_id}: {counts.get(camera_id, 0)} frames, "
+                    f"{ages.get(camera_id, float('inf')):.1f}s ago"
+                    for camera_id in sorted(counts)
+                ]
+                if len(frames) < 2:
+                    self.status_changed.emit(
+                        "Waiting for live frames from 2 calibrated cameras · "
+                        f"fresh={len(frames)}/2 · " +
+                        ("; ".join(camera_states) if camera_states else "No frames received yet")
+                    )
+                else:
+                    self.status_changed.emit(
+                        "Camera frames flowing · " + "; ".join(camera_states)
+                    )
+                last_report = now
             if len(frames)>=2 and versions!=processed:
                 try:
                     result=self.engine.process_frames(frames)
