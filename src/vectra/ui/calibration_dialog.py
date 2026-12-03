@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QVBoxLayout
 )
 
-from vectra.calibration.charuco import CharucoBoardConfig, CharucoCalibrationSession
+from vectra.calibration.charuco import ArucoMarkerConfig, ArucoMarkerCalibrationSession
 from vectra.cameras.preview import CameraPreviewWorker
 
 
@@ -25,7 +25,7 @@ class CalibrationWizardDialog(QDialog):
         self.source=source
         self.camera_name=camera_name
         self.output_dir=Path(output_dir)
-        self.session=CharucoCalibrationSession(CharucoBoardConfig())
+        self.session=ArucoMarkerCalibrationSession(ArucoMarkerConfig())
         self._last_frame=None
         self._last_corner_count = 0
         self.setWindowTitle(f"Vectra · Calibrate {camera_name}")
@@ -39,30 +39,30 @@ class CalibrationWizardDialog(QDialog):
         self.connection_status=QLabel("Connecting to camera…")
         self.connection_status.setStyleSheet("color:#9aa7b8;font-weight:600;")
         layout.addWidget(self.connection_status)
-        self.status=QLabel("Place the entire ArUco GridBoard in view. Capture at least 5 different positions and angles.")
+        self.status=QLabel("Show the single ArUco marker clearly. Capture at least 10 different positions, distances, and angles.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.detection_status=QLabel("ArUco detection: waiting for frames")
+        self.detection_status=QLabel("Single-marker detection: waiting for frames")
         self.detection_status.setStyleSheet("color:#aab2c0;")
         layout.addWidget(self.detection_status)
         self.progress=QProgressBar()
-        self.progress.setRange(0,5)
+        self.progress.setRange(0,10)
         self.progress.setValue(0)
-        self.progress.setFormat("Calibration views: %v / 5 minimum")
+        self.progress.setFormat("Calibration views: %v / 10 minimum")
         layout.addWidget(self.progress)
-        self.sample_details=QLabel("No views captured · Minimum 5 views · Keep the camera resolution unchanged")
+        self.sample_details=QLabel("No views captured · Minimum 10 views · Keep the camera resolution unchanged")
         self.sample_details.setWordWrap(True)
         self.sample_details.setStyleSheet("color:#8793a3;")
         layout.addWidget(self.sample_details)
         actions=QHBoxLayout()
-        self.capture_button=QPushButton("Capture ArUco Board View")
+        self.capture_button=QPushButton("Capture Marker View")
         self.capture_button.clicked.connect(self.capture_sample)
         actions.addWidget(self.capture_button)
         self.clear_button=QPushButton("Clear Captures")
         self.clear_button.setEnabled(False)
         self.clear_button.clicked.connect(self.clear_samples)
         actions.addWidget(self.clear_button)
-        board_button=QPushButton("Save Printable ArUco Board PNG")
+        board_button=QPushButton("Save Single ArUco Marker PNG")
         board_button.clicked.connect(self.save_board)
         actions.addWidget(board_button)
         self.solve_button=QPushButton("Solve & Save Intrinsics")
@@ -100,10 +100,10 @@ class CalibrationWizardDialog(QDialog):
             self._last_corner_count = corner_count
             height, width = overlay.shape[:2]
             self.detection_status.setText(
-                f"Detected {corner_count} ArUco markers · "
+                f"Detected {corner_count} matching marker · "
                 f"{width} × {height}"
             )
-            if corner_count >= self.session.minimum_corners:
+            if corner_count >= 1:
                 self.capture_button.setEnabled(True)
             else:
                 self.capture_button.setEnabled(False)
@@ -123,7 +123,7 @@ class CalibrationWizardDialog(QDialog):
                 Qt.TransformationMode.SmoothTransformation
             ))
         except cv2.error as error:
-            self.detection_status.setText(f"Board detection error: {error}")
+            self.detection_status.setText(f"Marker detection error: {error}")
 
     def show_frame(self, image) -> None:
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(
@@ -142,10 +142,10 @@ class CalibrationWizardDialog(QDialog):
             if count < 5 else f"Calibration views: {count} · ready to solve"
         )
         self.sample_details.setText(
-            f"{count} accepted views · Latest detection: {self._last_corner_count} markers · "
-            "Move the board between captures to cover different positions and angles."
+            f"{count} accepted views · Latest detection: {self._last_corner_count} matching marker · "
+            "Move and tilt the marker between captures to cover different positions and angles."
         )
-        self.solve_button.setEnabled(count >= 5)
+        self.solve_button.setEnabled(count >= self.session.minimum_views)
         self.clear_button.setEnabled(count > 0)
 
     def clear_samples(self) -> None:
@@ -166,7 +166,7 @@ class CalibrationWizardDialog(QDialog):
         if self._last_frame is None:
             self.status.setText("Waiting for a camera frame.")
             return
-        if self._last_corner_count < self.session.minimum_corners:
+        if self._last_corner_count < 1:
             self.status.setText(
                 f"Only {self._last_corner_count} markers detected. "
                 f"At least {self.session.minimum_corners} are needed for a useful view."
@@ -180,15 +180,15 @@ class CalibrationWizardDialog(QDialog):
         if count:
             self._refresh_sample_progress()
             self.status.setText(
-                f"View captured with {count} ArUco markers. "
-                "Change the board position or angle before the next capture."
+                f"Marker view captured. "
+                "Change the marker position or angle before the next capture."
             )
         else:
-            self.status.setText("This view was not accepted. Show more of the board and try again.")
+            self.status.setText("The configured marker was not detected. Show it clearly and try again.")
 
     def save_board(self) -> None:
         selected, _ = QFileDialog.getSaveFileName(
-            self, "Save ArUco GridBoard", str(self.output_dir / "aruco_gridboard.png"),
+            self, "Save Single ArUco Marker", str(self.output_dir / "aruco_marker_0.png"),
             "PNG image (*.png);;All files (*.*)"
         )
         if not selected:
