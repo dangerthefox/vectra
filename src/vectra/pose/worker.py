@@ -21,6 +21,8 @@ class PoseTrackingWorker(QThread):
         self._lock=threading.Lock()
         self._frames={}
         self._versions={}
+        self._received_at={}
+        self.max_frame_age_seconds=0.5
         self._running=threading.Event()
         self._running.set()
 
@@ -29,6 +31,7 @@ class PoseTrackingWorker(QThread):
         with self._lock:
             self._frames[camera_id]=frame
             self._versions[camera_id]=self._versions.get(camera_id,0)+1
+            self._received_at[camera_id]=time.monotonic()
 
     def run(self) -> None:
         self.status_changed.emit("Loading YOLO pose model…")
@@ -40,9 +43,14 @@ class PoseTrackingWorker(QThread):
         self.status_changed.emit("YOLO pose model ready · waiting for camera frames")
         processed={}
         while self._running.is_set():
+            now=time.monotonic()
             with self._lock:
-                frames=dict(self._frames)
-                versions=dict(self._versions)
+                fresh_ids = {
+                    camera_id for camera_id, received_at in self._received_at.items()
+                    if now - received_at <= self.max_frame_age_seconds
+                }
+                frames={camera_id:self._frames[camera_id] for camera_id in fresh_ids}
+                versions={camera_id:self._versions[camera_id] for camera_id in fresh_ids}
             if len(frames)>=2 and versions!=processed:
                 try:
                     result=self.engine.process_frames(frames)
