@@ -67,7 +67,7 @@ class MotionRecorder:
             row=[]
             for name in names:
                 pos=frame["joints"].get(name,[0,0,0])
-                row += [str(float(v)) for v in pos] if name=="hip" else ["0","0","0"]
+                row += [str(float(v)) for v in pos] + ["0", "0", "0"] if name=="hip" else ["0", "0", "0"]
             lines.append(" ".join(row))
         destination.write_text("\n".join(lines)+"\n",encoding="utf-8")
         return destination
