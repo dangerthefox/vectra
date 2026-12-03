@@ -467,37 +467,74 @@ class MainWindow(QMainWindow):
         self.session_label.setText("●  TRACKING · LIVE")
         worker.start()
 
-    def _on_live_pose(self,result: dict) -> None:
-        joints=result.get("fbt",{})
-        selected=result.get("selected_people",{})
-        reconstructed=result.get("joints_3d",{})
-        residuals=result.get("reprojection_error_px",{})
-        valid_residuals=[float(value) for value in residuals.values() if value is not None]
-        lines=[
-            f"Camera detections: {len(selected)} / 2+",
-            f"Detected person IDs: {selected or 'none'}",
-            f"3D COCO joints reconstructed: {len(reconstructed)}",
+    def _on_live_pose(self, result: dict) -> None:
+        joints = result.get("fbt", {})
+        selected = result.get("selected_people", {})
+        reconstructed = result.get("joints_3d", {})
+        residuals = result.get("reprojection_error_px", {})
+        camera_details = result.get("camera_diagnostics", {})
+        joint_details = result.get("joint_diagnostics", {})
+        rejection_counts = result.get("rejection_counts", {})
+        thresholds = result.get("tracking_thresholds", {})
+        lines = [
+            f"CAMERAS: {len(selected)} detected / 2 required",
+            f"Selected detector IDs: {selected or 'none'}",
+            f"3D COCO joints: {len(reconstructed)} / 17",
             f"Usable FBT trackers: {len(joints)}",
+            f"Thresholds: confidence >= {thresholds.get('min_confidence', 0.2):.2f} · "
+            f"reprojection <= {thresholds.get('max_reprojection_error_px', 12.0):.1f}px",
         ]
-        if valid_residuals:
-            lines.append(f"Mean reprojection error: {sum(valid_residuals)/len(valid_residuals):.2f} px")
+        for camera_id, detail in camera_details.items():
+            lines.append(
+                f"\n{camera_id}: person {detail.get('person_id')} "
+                f"(detector confidence {detail.get('person_confidence')}) · "
+                f"frame {detail.get('frame_size')}"
+            )
+        if residuals:
+            mean_error = sum(float(value) for value in residuals.values()) / len(residuals)
+            lines.append(f"\nAccepted-joint mean reprojection error: {mean_error:.2f}px")
         else:
-            lines.append("Mean reprojection error: unavailable")
+            lines.append("\nNo joints passed triangulation.")
+        if rejection_counts:
+            lines.append("Reconstruction outcomes: " + " · ".join(
+                f"{reason}={count}" for reason, count in sorted(rejection_counts.items())
+            ))
+        rejected = [
+            (name, detail) for name, detail in joint_details.items()
+            if detail.get("reason") != "accepted"
+        ]
+        if rejected:
+            lines.append("\nREJECTED JOINT DETAILS (first 8):")
+            for name, detail in rejected[:8]:
+                lines.append(
+                    f"{name}: {detail.get('reason')} · "
+                    f"views={detail.get('usable_views')}/2"
+                )
+                for view in detail.get("views", []):
+                    lines.append(
+                        f"  {view.get('camera')}: xy={view.get('xy')} "
+                        f"confidence={view.get('confidence')}"
+                    )
+                errors = detail.get("reprojection_error_px")
+                if errors:
+                    lines.append(f"  per-camera error: {errors}")
+                if detail.get("behind_cameras"):
+                    lines.append(f"  behind camera: {detail['behind_cameras']}")
         self._tracking_monitor_message("\n".join(lines))
         if not joints:
             self.statusBar().showMessage(
-                f"No skeleton · detections {len(selected)} · 3D joints {len(reconstructed)}"
+                f"No skeleton · {len(selected)} camera detections · "
+                f"{len(reconstructed)} reconstructed joints"
             )
             return
-        timestamp=float(result.get("timestamp",time.monotonic()))
-        filtered=self.runtime.filters.update(joints,timestamp)
+        timestamp = float(result.get("timestamp", time.monotonic()))
+        filtered = self.runtime.filters.update(joints, timestamp)
         self.viewport_widget.set_skeleton(filtered)
-        self.runtime.recorder.write(filtered,timestamp)
-        self.runtime.osc.send_skeleton(filtered,result.get("rotations",{}))
-        self.runtime.frames+=1
+        self.runtime.recorder.write(filtered, timestamp)
+        self.runtime.osc.send_skeleton(filtered, result.get("rotations", {}))
+        self.runtime.frames += 1
         self.statusBar().showMessage(
-            f"Live YOLO tracking · {len(filtered)} trackers · "
-            f"{len(result.get('selected_people',{}))} cameras"
+            f"Live YOLO tracking · {len(filtered)} trackers · {len(selected)} cameras"
         )
 
     def _live_pose_error(self,message: str) -> None:
