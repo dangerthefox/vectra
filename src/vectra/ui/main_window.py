@@ -187,15 +187,23 @@ class MainWindow(QMainWindow):
         splitter.setObjectName("StudioWorkspaceSplitter")
         splitter.addWidget(self._project_panel())
         splitter.addWidget(self._camera_panel())
-        splitter.addWidget(self._viewport_panel())
+        viewport_panel = self._viewport_panel()
+        viewport_panel.setMinimumWidth(380)
+        viewport_panel.setMinimumHeight(320)
+        splitter.addWidget(viewport_panel)
         splitter.addWidget(self._inspector_panel())
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 2)
         splitter.setStretchFactor(2, 5)
         splitter.setStretchFactor(3, 2)
+        # The viewport is the primary workspace: users may collapse side panels,
+        # but must never be able to drag the 3D panel to zero width.
+        splitter.setCollapsible(2, False)
+        self.workspace_splitter = splitter
         splitter.setSizes([180, 270, 720, 270])
         root_layout.addWidget(splitter, 1)
         self.setCentralWidget(root)
+        QTimer.singleShot(0, self._restore_workspace_layout)
 
         self.osc_debug_dock = QDockWidget("OSC Debug Logger", self)
         self.osc_debug_dock.setObjectName("OscDebugLoggerDock")
@@ -213,7 +221,23 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.osc_debug_dock)
         view_menu = self.menuBar().addMenu("View")
         view_menu.addAction(self.osc_debug_dock.toggleViewAction())
+        restore_layout_action = view_menu.addAction("Restore Workspace Layout")
+        restore_layout_action.triggered.connect(self._restore_workspace_layout)
         self._append_osc_debug("Vectra session ready · OSC output disabled")
+
+    def _restore_workspace_layout(self) -> None:
+        """Restore useful panel widths and guarantee the 3D viewport stays visible."""
+        splitter = getattr(self, "workspace_splitter", None)
+        if splitter is None:
+            return
+        width = max(splitter.width(), self.width() - 24)
+        splitter.setSizes([
+            max(120, int(width * 0.12)),
+            max(150, int(width * 0.17)),
+            max(380, int(width * 0.50)),
+            max(170, int(width * 0.21)),
+        ])
+        splitter.setCollapsible(2, False)
 
     def _append_osc_debug(self, message: str) -> None:
         if hasattr(self, "osc_debug_log"):
@@ -355,6 +379,13 @@ class MainWindow(QMainWindow):
         self.viewport_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.viewport_status)
         self.viewport_widget = create_viewport()
+        self.viewport_widget.setObjectName("Vectra3DViewport")
+        self.viewport_widget.setMinimumSize(320, 240)
+        if not callable(getattr(self.viewport_widget, "frame_skeleton", None)):
+            self.viewport_status.setText(
+                "OpenGL 3D renderer unavailable · showing 2D fallback. "
+                "Install the graphics dependencies and update the GPU driver."
+            )
         layout.addWidget(self.viewport_widget, 1)
 
         timeline, timeline_layout = make_panel("Timeline · Take")
