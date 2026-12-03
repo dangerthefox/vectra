@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from vectra.pose.estimator import PoseResult
+from vectra.pose.model_assets import ensure_openpose_body25
 
 
 # OpenPose BODY_25 -> COCO-17 order used by Vectra's existing triangulator.
@@ -80,11 +81,12 @@ class OpenPoseEstimator:
         """Load the native binding and initialize the BODY_25 network."""
         model_file = self.model_folder / "pose/body_25/pose_iter_584000.caffemodel"
         if not model_file.is_file():
-            raise RuntimeError(
-                "OpenPose BODY_25 weights are missing. Expected "
-                f"{model_file}. Put the official BODY_25 model under "
-                "<OPENPOSE_MODEL_FOLDER>/pose/body_25/."
-            )
+            try:
+                ensure_openpose_body25(self.model_folder)
+            except RuntimeError as error:
+                raise RuntimeError(
+                    f"OpenPose BODY_25 model download failed. Expected {model_file}. {error}"
+                ) from error
         self._prepare_import_paths()
         try:
             try:
