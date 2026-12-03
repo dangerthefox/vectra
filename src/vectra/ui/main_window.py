@@ -1081,10 +1081,6 @@ class MainWindow(QMainWindow):
             if not accepted:
                 return
             self._directml_device_id = device_id
-            config.config_dir.mkdir(parents=True, exist_ok=True)
-            (config.config_dir / "directml_device_id.txt").write_text(
-                str(device_id), encoding="utf-8"
-            )
             target = config.config_dir / "directml_model.txt"
             value = str(self._directml_model_path)
         else:
@@ -1098,6 +1094,10 @@ class MainWindow(QMainWindow):
             return
         try:
             config.config_dir.mkdir(parents=True, exist_ok=True)
+            if engine_id == "directml":
+                (config.config_dir / "directml_device_id.txt").write_text(
+                    str(self._directml_device_id), encoding="utf-8"
+                )
             target.write_text(value, encoding="utf-8")
         except OSError as error:
             QMessageBox.warning(self, "Could not save model path", str(error))
