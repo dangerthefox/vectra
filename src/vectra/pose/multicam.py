@@ -24,10 +24,9 @@ class PoseModel(Protocol):
 class MultiCameraPoseEngine:
     """Infer COCO keypoints and triangulate them into calibrated world-space anchors.
 
-    Camera IDs passed to process_frames must match keys in the saved calibration
-    profile. Extrinsics must use the same reference-camera world frame. Pixel
-    observations are undistorted before triangulation so the pinhole projection
-    matrices match the measurements.
+    Detector IDs are local to each camera. Automatic selection therefore anchors
+    on the strongest view and associates detections in other views using epipolar
+    geometry instead of independently choosing the most confident person.
     """
 
     def __init__(
@@ -37,10 +36,14 @@ class MultiCameraPoseEngine:
         min_confidence: float = 0.2,
         max_reprojection_error: float = 12.0,
     ):
+        if not 0.0 <= min_confidence <= 1.0:
+            raise ValueError("Minimum keypoint confidence must be in [0, 1].")
+        if max_reprojection_error <= 0:
+            raise ValueError("Maximum reprojection error must be positive.")
         self.profile = profile
         self.estimator = estimator or PoseEstimator()
-        self.min_confidence = min_confidence
-        self.max_reprojection_error = max_reprojection_error
+        self.min_confidence = float(min_confidence)
+        self.max_reprojection_error = float(max_reprojection_error)
         self.locked_person_ids: dict[str, int] = {}
         self.camera_models: dict[str, tuple[np.ndarray, np.ndarray | None, tuple[int, int]]] = {}
         self.extrinsics: dict[str, np.ndarray] = {}
@@ -75,13 +78,13 @@ class MultiCameraPoseEngine:
             )
 
     def lock_person(self, camera_id: str, person_id: int) -> None:
-        """Lock a detector identity for a camera."""
+        """Lock a detector identity for a camera; never silently switch identities."""
         if camera_id not in self.projections:
             raise KeyError(f"Camera {camera_id!r} is not calibrated.")
         self.locked_person_ids[camera_id] = int(person_id)
 
     def unlock_person(self, camera_id: str) -> None:
-        """Return a camera to automatic highest-confidence person selection."""
+        """Return a camera to geometry-assisted automatic person association."""
         self.locked_person_ids.pop(camera_id, None)
 
     def _camera_projection(
@@ -92,17 +95,12 @@ class MultiCameraPoseEngine:
         calibrated_width, calibrated_height = calibrated_size
         calibrated_aspect = calibrated_width / calibrated_height
         frame_aspect = width / height
-        # Ignore the deliberately tiny placeholder frames used by lightweight
-        # engine tests; real camera frames must preserve the calibrated aspect.
         if min(width, height) >= 16 and abs(frame_aspect - calibrated_aspect) > 0.01:
             raise ValueError(
                 f"Camera {camera_id} frame aspect ratio {width}x{height} does not "
                 f"match calibration {calibrated_width}x{calibrated_height}. "
                 "Use the calibrated camera aspect ratio or recalibrate."
             )
-
-        # Camera drivers and network streams can negotiate a different resolution.
-        # Scale focal lengths and principal point while preserving the calibration.
         if min(width, height) < 16:
             matrix_for_frame = matrix
         else:
@@ -113,59 +111,196 @@ class MultiCameraPoseEngine:
         projection = matrix_for_frame @ self.extrinsics[camera_id]
         return projection, matrix_for_frame, distortion
 
+    @staticmethod
+    def _undistort_keypoints(
+        keypoints: np.ndarray,
+        matrix: np.ndarray,
+        distortion: np.ndarray | None,
+    ) -> np.ndarray:
+        points = np.asarray(keypoints, dtype=np.float64)
+        if points.shape[0] != 17 or points.shape[1] < 3:
+            raise ValueError("Pose model must return 17 COCO joints with x, y, confidence.")
+        corrected = points[:, :2].copy()
+        finite = np.isfinite(corrected).all(axis=1) & np.isfinite(points[:, 2])
+        if np.any(finite):
+            corrected[finite] = cv2.undistortPoints(
+                corrected[finite].reshape(-1, 1, 2),
+                matrix,
+                distortion,
+                P=matrix,
+            ).reshape(-1, 2)
+        # Non-finite detector output is marked unavailable rather than poisoning
+        # the entire frame pair or taking down the worker thread.
+        corrected[~finite] = np.nan
+        return np.column_stack((corrected, np.clip(np.nan_to_num(points[:, 2]), 0.0, 1.0)))
+
+    @staticmethod
+    def _fundamental_matrix(
+        projection_a: np.ndarray, projection_b: np.ndarray
+    ) -> np.ndarray | None:
+        """Compute F from two 3x4 camera projection matrices."""
+        try:
+            _, _, vt = np.linalg.svd(projection_a)
+            center_a = vt[-1]
+            epipole_b = projection_b @ center_a
+            ex, ey, ez = epipole_b
+            skew = np.array([[0.0, -ez, ey], [ez, 0.0, -ex], [-ey, ex, 0.0]])
+            fundamental = skew @ projection_b @ np.linalg.pinv(projection_a)
+            norm = float(np.linalg.norm(fundamental))
+            if not np.isfinite(norm) or norm < 1e-12:
+                return None
+            return fundamental / norm
+        except np.linalg.LinAlgError:
+            return None
+
+    def _epipolar_error(self, first: dict, second: dict) -> float:
+        fundamental = self._fundamental_matrix(
+            first["projection"], second["projection"]
+        )
+        if fundamental is None:
+            return float("inf")
+        a = first["keypoints"]
+        b = second["keypoints"]
+        valid = (
+            (a[:, 2] >= self.min_confidence)
+            & (b[:, 2] >= self.min_confidence)
+            & np.isfinite(a[:, :2]).all(axis=1)
+            & np.isfinite(b[:, :2]).all(axis=1)
+        )
+        if np.count_nonzero(valid) < 3:
+            return float("inf")
+        points_a = np.column_stack((a[valid, :2], np.ones(np.count_nonzero(valid))))
+        points_b = np.column_stack((b[valid, :2], np.ones(np.count_nonzero(valid))))
+        lines_b = (fundamental @ points_a.T).T
+        lines_a = (fundamental.T @ points_b.T).T
+        distance_b = np.abs(np.sum(points_b * lines_b, axis=1)) / np.maximum(
+            np.linalg.norm(lines_b[:, :2], axis=1), 1e-9
+        )
+        distance_a = np.abs(np.sum(points_a * lines_a, axis=1)) / np.maximum(
+            np.linalg.norm(lines_a[:, :2], axis=1), 1e-9
+        )
+        errors = (distance_a + distance_b) * 0.5
+        return float(np.median(errors)) if np.all(np.isfinite(errors)) else float("inf")
+
     def process_frames(self, frames: dict[str, np.ndarray]) -> dict:
-        """Return reconstructed FBT joints, per-joint confidence and reprojection errors."""
-        observations: dict[str, list[CameraObservation]] = {
-            name: [] for name in COCO_KEYPOINTS
-        }
-        people: dict[str, int] = {}
+        """Return reconstructed FBT joints, per-joint confidence and diagnostics."""
+        candidates: dict[str, list[dict]] = {}
         camera_report: dict[str, dict] = {}
         inference_ms = 0.0
 
         for camera_id, frame in frames.items():
-            if camera_id not in self.projections or frame is None:
+            if camera_id not in self.projections:
                 continue
-            if frame.ndim not in (2, 3) or frame.size == 0:
+            if frame is None or frame.ndim not in (2, 3) or frame.size == 0:
+                camera_report[camera_id] = {"status": "invalid_frame", "detection_count": 0}
                 continue
-
-            inference_started = time.perf_counter()
-            detections = self.estimator.infer(frame)
-            inference_ms += (time.perf_counter() - inference_started) * 1000.0
-            if not detections:
-                continue
-            locked_id = self.locked_person_ids.get(camera_id)
-            locked = next(
-                (item for item in detections if item.person_id == locked_id), None
-            )
-            person = locked or max(detections, key=lambda item: item.confidence)
-            people[camera_id] = person.person_id
-            camera_report[camera_id] = {
-                "person_id": int(person.person_id),
-                "person_confidence": round(float(person.confidence), 3),
-                "frame_size": [int(frame.shape[1]), int(frame.shape[0])],
-            }
-
-            keypoints = np.asarray(person.keypoints, dtype=np.float64)
-            if keypoints.shape[0] != 17 or keypoints.shape[1] < 3:
-                raise ValueError(
-                    "Pose model must return 17 COCO joints with x, y, confidence."
-                )
 
             projection, matrix, distortion = self._camera_projection(camera_id, frame)
-            pixels = keypoints[:, :2].reshape(-1, 1, 2)
-            corrected = cv2.undistortPoints(
-                pixels, matrix, distortion, P=matrix
-            ).reshape(-1, 2)
+            started = time.perf_counter()
+            detections = self.estimator.infer(frame)
+            inference_ms += (time.perf_counter() - started) * 1000.0
+            camera_report[camera_id] = {
+                "status": "no_person_detected" if not detections else "detections_available",
+                "detection_count": len(detections),
+                "frame_size": [int(frame.shape[1]), int(frame.shape[0])],
+            }
+            if not detections:
+                candidates[camera_id] = []
+                continue
 
+            camera_candidates = []
+            for detection in detections:
+                keypoints = self._undistort_keypoints(
+                    detection.keypoints, matrix, distortion
+                )
+                confidence = float(np.clip(detection.confidence, 0.0, 1.0))
+                camera_candidates.append({
+                    "person_id": int(detection.person_id),
+                    "confidence": confidence,
+                    "keypoints": keypoints,
+                    "projection": projection,
+                })
+            locked_id = self.locked_person_ids.get(camera_id)
+            if locked_id is not None:
+                camera_candidates = [
+                    item for item in camera_candidates if item["person_id"] == locked_id
+                ]
+                if not camera_candidates:
+                    camera_report[camera_id].update({
+                        "status": "locked_person_not_detected",
+                        "locked_person_id": locked_id,
+                    })
+            candidates[camera_id] = camera_candidates
+
+        # Choose the most confident available view as the association anchor,
+        # unless the user explicitly locked an identity in one of the cameras.
+        available = [key for key, values in candidates.items() if values]
+        locked_available = [
+            key for key in available if key in self.locked_person_ids
+        ]
+        anchor_id = (
+            locked_available[0] if locked_available else
+            max(available, key=lambda key: max(x["confidence"] for x in candidates[key]))
+            if available else None
+        )
+        selected: dict[str, dict] = {}
+        association_errors: dict[str, float] = {}
+        if anchor_id is not None:
+            anchor = max(candidates[anchor_id], key=lambda item: item["confidence"])
+            selected[anchor_id] = anchor
+            association_errors[anchor_id] = 0.0
+            remaining = [key for key in candidates if key != anchor_id and candidates[key]]
+            for camera_id in remaining:
+                scored = []
+                for candidate in candidates[camera_id]:
+                    errors = [
+                        self._epipolar_error(other, candidate)
+                        for other in selected.values()
+                    ]
+                    finite_errors = [value for value in errors if np.isfinite(value)]
+                    score = (
+                        float(np.median(finite_errors))
+                        if finite_errors else float("inf")
+                    )
+                    scored.append((score, candidate))
+                scored.sort(key=lambda item: (
+                    item[0], -item[1]["confidence"]
+                ))
+                best_score, best_candidate = scored[0]
+                if not np.isfinite(best_score):
+                    best_candidate = max(
+                        candidates[camera_id], key=lambda item: item["confidence"]
+                    )
+                selected[camera_id] = best_candidate
+                association_errors[camera_id] = (
+                    float(best_score) if np.isfinite(best_score) else -1.0
+                )
+
+        observations: dict[str, list[CameraObservation]] = {
+            name: [] for name in COCO_KEYPOINTS
+        }
+        people: dict[str, int] = {}
+        for camera_id, person in selected.items():
+            people[camera_id] = person["person_id"]
+            camera_report[camera_id].update({
+                "status": "selected",
+                "person_id": person["person_id"],
+                "person_confidence": round(person["confidence"], 3),
+                "association_epipolar_error_px": round(
+                    association_errors[camera_id], 2
+                ),
+            })
+            keypoints = person["keypoints"]
             for index, name in enumerate(COCO_KEYPOINTS):
-                x, y = corrected[index]
-                score = float(np.clip(keypoints[index, 2], 0.0, 1.0))
+                x, y, score = keypoints[index]
+                if not np.isfinite(x) or not np.isfinite(y) or not np.isfinite(score):
+                    continue
                 observations[name].append(
                     CameraObservation(
                         camera_id,
                         (float(x), float(y)),
-                        score,
-                        projection,
+                        float(score),
+                        person["projection"],
                     )
                 )
 
