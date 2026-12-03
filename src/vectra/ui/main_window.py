@@ -2,11 +2,15 @@
 
 import ssl
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from datetime import datetime
+import time
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPixmap, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QCheckBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -17,12 +21,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QSizePolicy,
     QSplitter,
     QVBoxLayout,
     QWidget,
 )
 from loguru import logger
+from PySide6.QtCore import QUrl
 
 from vectra.cameras.manager import CameraManager
 from vectra.cameras.network import (
@@ -34,6 +40,8 @@ from vectra.cameras.network import (
 from vectra.cameras.preview import CameraPreviewWorker
 from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
+from vectra.runtime import DemoTrackingRuntime
+from vectra.ui.viewport import SkeletonViewport
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -79,6 +87,12 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Saved cameras could not be loaded", str(error))
         self._network_by_url = {profile.url: profile for profile in self._network_profiles}
         self._camera_empty: QLabel | None = None
+        self.runtime = DemoTrackingRuntime()
+        self._session_timer = QTimer(self)
+        self._session_timer.setInterval(33)
+        self._session_timer.timeout.connect(self._tracking_tick)
+        self._session_started = False
+        self._record_path = None
         self._build_workspace()
         for profile in self._network_profiles:
             self._add_camera_card(
@@ -127,10 +141,7 @@ class MainWindow(QMainWindow):
         self.project_camera_list.itemDoubleClicked.connect(self._project_camera_activated)
         layout.addWidget(self.project_camera_list, 1)
         export_button = QPushButton("Open Exports Folder")
-        export_button.setEnabled(False)
-        export_button.setToolTip(
-            "Export folder integration will be added with the recording subsystem."
-        )
+        export_button.clicked.connect(self._open_exports_folder)
         layout.addWidget(export_button)
         return panel
 
@@ -173,28 +184,8 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(QLabel("Perspective"))
         layout.addLayout(toolbar)
 
-        viewport = QFrame()
-        viewport.setStyleSheet(
-            "background-color: #0b0e12; border: 1px solid #252b35; border-radius: 8px;"
-        )
-        viewport_layout = QVBoxLayout(viewport)
-        viewport_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        glyph = QLabel("◈")
-        glyph.setStyleSheet("font-size: 36pt; color: #6d5dfc; border: none;")
-        viewport_layout.addWidget(glyph, alignment=Qt.AlignmentFlag.AlignCenter)
-        title = QLabel("3D SCENE VIEWPORT")
-        title.setStyleSheet(
-            "font-size: 15pt; font-weight: 700; color: #aeb6c4; border: none;"
-        )
-        viewport_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
-        viewport_layout.addWidget(
-            muted(
-                "The interactive 3D renderer and live fused skeleton will be "
-                "connected in a later milestone."
-            ),
-            alignment=Qt.AlignmentFlag.AlignCenter,
-        )
-        layout.addWidget(viewport, 1)
+        self.viewport_widget = SkeletonViewport()
+        layout.addWidget(self.viewport_widget, 1)
 
         timeline, timeline_layout = make_panel("Timeline · Take 001")
         timeline_layout.addWidget(
@@ -230,17 +221,100 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         self.start_button = QPushButton("Start Live Session")
         self.start_button.setObjectName("Primary")
-        self.start_button.setEnabled(False)
-        self.start_button.setToolTip(
-            "Live streaming stays disabled until calibration and tracking are implemented."
-        )
+        self.start_button.setText("Start Demo Tracking")
+        self.start_button.clicked.connect(self._toggle_tracking)
         layout.addWidget(self.start_button)
+        self.record_button = QPushButton("●  Record Take")
+        self.record_button.setCheckable(True)
+        self.record_button.toggled.connect(self._toggle_recording)
+        layout.addWidget(self.record_button)
+        self.osc_enabled = QCheckBox("Enable VRChat OSC output")
+        self.osc_enabled.toggled.connect(self._configure_osc)
+        layout.addWidget(self.osc_enabled)
+        self.osc_host = QLineEdit("127.0.0.1")
+        self.osc_host.setPlaceholderText("OSC host / headset IP")
+        layout.addWidget(self.osc_host)
+        self.osc_port = QSpinBox()
+        self.osc_port.setRange(1,65535)
+        self.osc_port.setValue(9000)
+        layout.addWidget(self.osc_port)
         zero_button = QPushButton("Send Zero / Reset Pose")
         zero_button.setObjectName("Danger")
-        zero_button.setEnabled(False)
-        zero_button.setToolTip("OSC output is not active in this foundation build.")
+        zero_button.clicked.connect(self._send_zero)
         layout.addWidget(zero_button)
         return panel
+
+    def _toggle_tracking(self) -> None:
+        if self._session_started:
+            self._session_timer.stop()
+            self._session_started = False
+            self.start_button.setText("Start Demo Tracking")
+            self.session_label.setText("●  IDLE")
+            self.statusBar().showMessage("Demo tracking stopped")
+            return
+        try:
+            from vectra.osc.streamer import OSCStreamer
+            self.runtime.osc = OSCStreamer(self.osc_host.text().strip() or "127.0.0.1", self.osc_port.value())
+            self.runtime.osc.enabled = self.osc_enabled.isChecked()
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, "OSC configuration", str(error))
+            return
+        self.runtime.started = time.monotonic()
+        self._session_started = True
+        self.start_button.setText("Stop Tracking")
+        self.session_label.setText("●  TRACKING · DEMO")
+        self._session_timer.start()
+        self.statusBar().showMessage("Synthetic tracking active · no camera or model required")
+
+    def _tracking_tick(self) -> None:
+        joints = self.runtime.update()
+        self.viewport_widget.set_skeleton(joints)
+        if self.runtime.osc.enabled:
+            self.statusBar().showMessage(
+                f"Demo tracking · {self.runtime.frames} frames · {self.runtime.osc.packet_count} OSC packets"
+            )
+        else:
+            self.statusBar().showMessage(f"Demo tracking · {self.runtime.frames} frames · OSC disabled")
+
+    def _toggle_recording(self, recording: bool) -> None:
+        if recording:
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self._record_path = config.recordings_dir / f"take_{stamp}.jsonl"
+            try:
+                self.runtime.recorder.start(self._record_path)
+            except OSError as error:
+                self.record_button.setChecked(False)
+                QMessageBox.critical(self, "Recording failed", str(error))
+                return
+            self.record_button.setText("■  Stop Recording")
+            self.statusBar().showMessage(f"Recording to {self._record_path}")
+        else:
+            path = self.runtime.recorder.stop()
+            self.record_button.setText("●  Record Take")
+            if path:
+                try:
+                    self.runtime.recorder.export_csv(path.with_suffix(".csv"))
+                except (OSError, ValueError) as error:
+                    QMessageBox.warning(self, "CSV export failed", str(error))
+                self.statusBar().showMessage(f"Take saved · {path}")
+
+    def _configure_osc(self, enabled: bool) -> None:
+        if enabled and not self._session_started:
+            self.statusBar().showMessage("OSC will be enabled when the next session starts")
+        self.osc_host.setEnabled(not enabled)
+        self.osc_port.setEnabled(not enabled)
+
+    def _send_zero(self) -> None:
+        try:
+            self.runtime.osc.send_zero()
+            self.runtime.filters.reset()
+            self.statusBar().showMessage("Zero / reset pose packets sent")
+        except OSError as error:
+            QMessageBox.warning(self, "OSC send failed", str(error))
+
+    def _open_exports_folder(self) -> None:
+        config.exports_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(config.exports_dir)))
 
     def _clear_camera_cards(self) -> None:
         assert self._camera_layout is not None
@@ -488,5 +562,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
+        self._session_timer.stop()
+        self.runtime.close()
         self.camera_manager.close_all()
         super().closeEvent(event)
