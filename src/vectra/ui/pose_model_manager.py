@@ -181,10 +181,13 @@ class PoseModelManagerDialog(QDialog):
         self._start_next()
 
     def _start_next(self) -> None:
+        if not self._sequence:
             self.progress.hide()
             self.download_all_button.setEnabled(True)
-            self._refresh_status()
+            for _status, button in self._rows.values():
+                button.setEnabled(True)
             return
+
         key = self._sequence.pop(0)
         label, _button = self._rows[key]
         label.setText("Downloading / preparing… this may take several minutes.")
@@ -193,6 +196,7 @@ class PoseModelManagerDialog(QDialog):
         self.download_all_button.setEnabled(False)
         for _status, button in self._rows.values():
             button.setEnabled(False)
+
         self._worker = _DownloadWorker(key, self._action(key), self)
         self._worker.succeeded.connect(self._on_success)
         self._worker.failed.connect(self._on_failure)
