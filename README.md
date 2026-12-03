@@ -2,7 +2,7 @@
 
 **Vectra** is a desktop motion-capture studio for real-time multi-camera 3D full-body pose tracking and VR integration.
 
-The project is being built in deliberate, testable stages. This first foundation establishes the Python package, desktop workspace, configuration, logging, and local camera-device discovery. Calibration, tracking, fusion, and transport will be added as independent subsystems.
+The project is being built in deliberate, testable stages. The foundation includes the Python desktop workspace, local camera discovery and threaded live previews, plus the first ChArUco intrinsic-calibration core. Tracking, multi-camera fusion, and transport will be added as independent subsystems.
 
 ## Requirements
 
@@ -35,6 +35,7 @@ Install optional YOLO pose inference when ready:
 
 - Project explorer and workspace navigation
 - Connected-camera workspace with local device discovery and threaded live previews
+- ChArUco board configuration, observation collection, and intrinsic calibration solver
 - Central 3D viewport foundation
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
@@ -45,7 +46,7 @@ Camera discovery uses OpenCV and may take a few seconds while checking device in
 ## Planned subsystems
 
 1. Camera capture, synchronization, reconnection, and pop-out views
-2. ChArUco intrinsics/extrinsics calibration and profile management
+2. Guided ChArUco calibration UI, multi-camera extrinsics, and profile persistence
 3. Per-camera 2D pose inference and person selection
 4. Confidence-weighted multi-view triangulation and 3D skeleton solving
 5. Filtering, anatomical constraints, floor alignment, and optional IMU fusion
