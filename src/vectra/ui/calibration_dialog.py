@@ -26,7 +26,6 @@ class CalibrationWizardDialog(QDialog):
         self.output_dir=Path(output_dir)
         self.session=CharucoCalibrationSession(CharucoBoardConfig())
         self._last_frame=None
-        self._detector = cv2.aruco.ArucoDetector(self.session.dictionary)
         self._last_corner_count = 0
         self.setWindowTitle(f"Vectra · Calibrate {camera_name}")
         self.resize(900,650)
@@ -90,21 +89,17 @@ class CalibrationWizardDialog(QDialog):
             return
         overlay=frame.copy()
         try:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
-            marker_corners, marker_ids, _rejected = self._detector.detectMarkers(gray)
+            marker_corners, marker_ids, charuco_corners, charuco_ids = (
+                self.session.detect_frame(frame)
+            )
             corner_count = 0
-            charuco_corners = None
-            charuco_ids = None
             if marker_ids is not None and len(marker_ids):
                 cv2.aruco.drawDetectedMarkers(overlay, marker_corners, marker_ids)
-                count, charuco_corners, charuco_ids = cv2.aruco.interpolateCornersCharuco(
-                    marker_corners, marker_ids, gray, self.session.board
+            if charuco_corners is not None and charuco_ids is not None:
+                corner_count = len(charuco_ids)
+                cv2.aruco.drawDetectedCornersCharuco(
+                    overlay, charuco_corners, charuco_ids
                 )
-                corner_count = int(count or 0)
-                if charuco_corners is not None and charuco_ids is not None:
-                    cv2.aruco.drawDetectedCornersCharuco(
-                        overlay, charuco_corners, charuco_ids
-                    )
             self._last_corner_count = corner_count
             height, width = overlay.shape[:2]
             self.detection_status.setText(
