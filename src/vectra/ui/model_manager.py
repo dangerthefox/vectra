@@ -48,7 +48,7 @@ class ModelDownloadWorker(QThread):
             request = urllib.request.Request(
                 self.url, headers={"User-Agent": "Vectra-Pose-Model-Manager"}
             )
-            with urllib.request.urlopen(request, timeout=30) as response, temporary.open("wb") as stream:
+            with urllib.request.urlopen(request, timeout=5) as response, temporary.open("wb") as stream:
                 total = int(response.headers.get("Content-Length", "0"))
                 received = 0
                 while True:
@@ -95,6 +95,9 @@ class PoseModelManagerDialog(QDialog):
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         layout.addWidget(self.progress)
+        self.use_button = QPushButton("Use selected model")
+        self.use_button.clicked.connect(self._use_selected)
+        layout.addWidget(self.use_button)
         self.download_button = QPushButton("Download selected model")
         self.download_button.clicked.connect(self._download)
         layout.addWidget(self.download_button)
@@ -117,11 +120,18 @@ class PoseModelManagerDialog(QDialog):
         if path.is_file() and path.stat().st_size > 1024 * 1024:
             self.status.setText(f"Installed · {path.name} · {path.stat().st_size / (1024**2):.1f} MB")
             self.download_button.setText("Download again")
+            self.use_button.setEnabled(True)
             self.selected_path = str(path)
         else:
             self.status.setText(f"Not installed · {path.name}")
             self.download_button.setText("Download selected model")
             self.selected_path = None
+        self.use_button.setEnabled(self.selected_path is not None)
+
+    def _use_selected(self) -> None:
+        if self.selected_path and Path(self.selected_path).is_file():
+            self.model_selected.emit(self.selected_path)
+            self.accept()
 
     def _download(self) -> None:
         filename = str(self.model_combo.currentData())
@@ -152,6 +162,7 @@ class PoseModelManagerDialog(QDialog):
         self.download_button.setEnabled(True)
         self.model_combo.setEnabled(True)
         self.download_button.setText("Download again")
+        self.use_button.setEnabled(True)
         self.model_selected.emit(path)
 
     def _download_failed(self, message: str) -> None:
@@ -165,5 +176,5 @@ class PoseModelManagerDialog(QDialog):
     def closeEvent(self, event) -> None:
         if self.worker is not None and self.worker.isRunning():
             self.worker.cancel()
-            self.worker.wait(5000)
+            self.worker.wait(6000)
         super().closeEvent(event)
