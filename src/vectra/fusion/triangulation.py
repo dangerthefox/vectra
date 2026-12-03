@@ -52,11 +52,12 @@ def triangulate_joint(observations: list[CameraObservation], min_confidence: flo
     return xyz, float(np.mean([o.confidence for o in usable])), rms
 
 
-def triangulate_skeleton(observations: dict[str, list[CameraObservation]]) -> tuple[dict[str, list[float]], dict[str, float], dict[str, float]]:
+def triangulate_skeleton(observations: dict[str, list[CameraObservation]], min_confidence: float = 0.15,
+                         max_reprojection_error: float = 12.0) -> tuple[dict[str, list[float]], dict[str, float], dict[str, float]]:
     """Triangulate all named joints independently, preserving confidence and residuals."""
     joints, confidence, residuals = {}, {}, {}
     for name, views in observations.items():
-        result = triangulate_joint(views)
+        result = triangulate_joint(views, min_confidence, max_reprojection_error)
         if result is not None:
             point, score, error = result
             joints[name], confidence[name], residuals[name] = point.tolist(), score, error
