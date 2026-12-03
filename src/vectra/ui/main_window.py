@@ -1,5 +1,6 @@
 """Main Vectra motion-capture studio workspace."""
 
+import json
 import ssl
 import time
 from pathlib import Path
@@ -91,13 +92,10 @@ class MainWindow(QMainWindow):
         self._camera_layout: QVBoxLayout | None = None
         self.network_store = NetworkCameraStore(config.config_dir / "network_cameras.json")
         self.synchronizer = MultiCameraSynchronizer()
-        try:
-            self._network_profiles = self.network_store.load()
-        except ValueError as error:
-            logger.exception("Could not load saved network cameras")
-            self._network_profiles = []
-            QMessageBox.warning(self, "Saved cameras could not be loaded", str(error))
-        self._network_by_url = {profile.url: profile for profile in self._network_profiles}
+        # Camera setups are intentionally opt-in: a fresh app launch starts empty.
+        # Network profiles are restored only when the user imports a camera JSON file.
+        self._network_profiles: list[NetworkCameraProfile] = []
+        self._network_by_url: dict[str, NetworkCameraProfile] = {}
         self._camera_empty: QLabel | None = None
         self.runtime = DemoTrackingRuntime()
         self._session_timer = QTimer(self)
@@ -115,11 +113,7 @@ class MainWindow(QMainWindow):
         self._playback_timer.setInterval(33)
         self._playback_timer.timeout.connect(self._playback_tick)
         self._build_workspace()
-        for profile in self._network_profiles:
-            self._add_camera_card(
-                f"network:{profile.url}", profile.url, profile.name, "Saved network camera"
-            )
-        self.statusBar().showMessage("Ready · No tracking session active")
+        self.statusBar().showMessage("Ready · Empty camera workspace")
 
     def _build_workspace(self) -> None:
         root = QWidget()
@@ -166,6 +160,12 @@ class MainWindow(QMainWindow):
         remove_project_camera_button.setToolTip("Remove the selected camera or clip from this project")
         remove_project_camera_button.clicked.connect(self._remove_selected_project_camera)
         layout.addWidget(remove_project_camera_button)
+        export_cameras_button = QPushButton("Export Cameras · JSON")
+        export_cameras_button.clicked.connect(self._export_camera_setup)
+        layout.addWidget(export_cameras_button)
+        import_cameras_button = QPushButton("Import Cameras · JSON")
+        import_cameras_button.clicked.connect(self._import_camera_setup)
+        layout.addWidget(import_cameras_button)
         export_button = QPushButton("Open Exports Folder")
         export_button.clicked.connect(self._open_exports_folder)
         layout.addWidget(export_button)
@@ -597,6 +597,134 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Zero / reset pose packets sent")
         except OSError as error:
             QMessageBox.warning(self, "OSC send failed", str(error))
+
+    def _export_camera_setup(self) -> None:
+        """Export the current camera workspace as a portable JSON setup."""
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Export camera setup", str(config.exports_dir / "vectra_cameras.json"),
+            "Vectra camera setup (*.json)",
+        )
+        if not selected:
+            return
+        cameras: list[dict] = []
+        for key in self._camera_cards:
+            if isinstance(key, int):
+                cameras.append({
+                    "type": "usb", "index": key, "name": f"USB Camera {key + 1}",
+                })
+            else:
+                source = str(key).removeprefix("network:")
+                profile = self._network_by_url.get(source)
+                if profile is not None:
+                    cameras.append({
+                        "type": "network", "name": profile.name, "url": profile.url,
+                        "sha256_fingerprint": profile.sha256_fingerprint,
+                    })
+                elif source in self._recorded_clips:
+                    cameras.append({
+                        "type": "clip", "name": self._recorded_clips[source], "path": source,
+                    })
+        payload = {
+            "format": "vectra-camera-setup",
+            "schema_version": 1,
+            "cameras": cameras,
+        }
+        try:
+            Path(selected).write_text(
+                json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError as error:
+            QMessageBox.critical(self, "Camera export failed", str(error))
+            return
+        self.statusBar().showMessage(f"Exported {len(cameras)} camera source(s) · {selected}")
+
+    def _import_camera_setup(self) -> None:
+        """Import network, USB, and recorded-clip entries from a Vectra JSON setup."""
+        selected, _ = QFileDialog.getOpenFileName(
+            self, "Import camera setup", str(config.exports_dir),
+            "JSON camera setup (*.json);;All files (*.*)",
+        )
+        if not selected:
+            return
+        try:
+            payload = json.loads(Path(selected).read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("The camera setup must be a JSON object.")
+            if payload.get("format") not in (None, "vectra-camera-setup"):
+                raise ValueError("This JSON file is not a Vectra camera setup.")
+            version = payload.get("schema_version", 2 if "format" not in payload else None)
+            if version not in (1, 2):
+                raise ValueError("Unsupported camera setup schema version.")
+            entries = payload.get("cameras")
+            if not isinstance(entries, list):
+                raise ValueError("The camera setup must contain a cameras list.")
+
+            imported_network: list[NetworkCameraProfile] = []
+            imported_usb: list[tuple[int, str]] = []
+            imported_clips: list[tuple[str, str]] = []
+            for item in entries:
+                if not isinstance(item, dict):
+                    raise ValueError("Each camera entry must be a JSON object.")
+                kind = item.get("type")
+                if kind is None and "url" in item:
+                    kind = "network"  # Support the existing network_cameras.json format.
+                if kind == "network":
+                    profile = NetworkCameraProfile.create(
+                        str(item.get("name", "")),
+                        str(item.get("url", "")),
+                        item.get("sha256_fingerprint"),
+                    )
+                    if profile.url not in self._network_by_url and all(
+                        existing.url != profile.url for existing in imported_network
+                    ):
+                        imported_network.append(profile)
+                elif kind == "usb":
+                    index = item.get("index")
+                    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+                        raise ValueError("USB camera index must be a non-negative integer.")
+                    if index not in self._camera_cards and all(
+                        existing[0] != index for existing in imported_usb
+                    ):
+                        imported_usb.append((index, str(item.get("name") or f"USB Camera {index + 1}")))
+                elif kind == "clip":
+                    clip_path = str(Path(str(item.get("path", ""))).expanduser().resolve())
+                    if not Path(clip_path).is_file():
+                        continue
+                    if clip_path not in self._recorded_clips and all(
+                        existing[0] != clip_path for existing in imported_clips
+                    ):
+                        imported_clips.append((clip_path, str(item.get("name") or Path(clip_path).name)))
+                else:
+                    raise ValueError(f"Unsupported camera entry type: {kind!r}")
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not import cameras", str(error))
+            return
+
+        self._network_profiles.extend(imported_network)
+        self._network_by_url.update({profile.url: profile for profile in imported_network})
+        try:
+            self.network_store.save(self._network_profiles)
+        except OSError as error:
+            for profile in imported_network:
+                self._network_by_url.pop(profile.url, None)
+            self._network_profiles = [
+                profile for profile in self._network_profiles
+                if profile.url not in {item.url for item in imported_network}
+            ]
+            QMessageBox.warning(self, "Could not save network cameras", str(error))
+            return
+
+        for index, name in imported_usb:
+            self._add_camera_card(index, index, name, f"Device {index}")
+        for profile in imported_network:
+            self._add_camera_card(
+                f"network:{profile.url}", profile.url, profile.name, "Imported network camera"
+            )
+        for clip_path, name in imported_clips:
+            self._recorded_clips[clip_path] = name
+            self._add_camera_card(clip_path, clip_path, name, "Recorded video clip")
+        count = len(imported_usb) + len(imported_network) + len(imported_clips)
+        self.statusBar().showMessage(f"Imported {count} camera source(s) · previews remain stopped")
 
     def _open_exports_folder(self) -> None:
         config.exports_dir.mkdir(parents=True, exist_ok=True)
