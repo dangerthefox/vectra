@@ -220,6 +220,8 @@ class MainWindow(QMainWindow):
         self._camera_cards.clear()
 
     def _scan_cameras(self) -> None:
+        for index in tuple(self._preview_workers):
+            self._stop_preview(index)
         self.statusBar().showMessage("Scanning local camera devices…")
         try:
             devices = self.camera_manager.discover_devices()
