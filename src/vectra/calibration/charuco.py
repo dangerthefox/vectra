@@ -175,7 +175,7 @@ class CharucoCalibrationSession:
             corners, ids, marker_corners, marker_ids = (
                 self._charuco_detector.detectBoard(gray)
             )
-            return marker_corners or [], marker_ids, corners, ids
+            return ([] if marker_corners is None else marker_corners), marker_ids, corners, ids
 
         marker_corners, marker_ids, _rejected = self._marker_detector.detectMarkers(gray)
         if marker_ids is None or len(marker_ids) == 0:
