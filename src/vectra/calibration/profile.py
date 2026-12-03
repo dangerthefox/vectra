@@ -73,8 +73,18 @@ class CalibrationProfile:
                 "This file is an uncalibrated template. Complete camera intrinsic "
                 "and extrinsic calibration before loading a profile."
             )
+        raw_cameras = data.get("cameras")
+        if not isinstance(raw_cameras, dict) or not raw_cameras:
+            raise ValueError(
+                "Calibration profile has no camera calibrations. Calibrate each camera "
+                "and solve multi-camera extrinsics before starting live tracking."
+            )
         cameras: dict[str, CameraCalibration] = {}
-        for camera_id, camera_data in data["cameras"].items():
+        for camera_id, camera_data in raw_cameras.items():
+            if not isinstance(camera_data, dict):
+                raise ValueError(f"Calibration entry for {camera_id!r} must be an object.")
+            if "intrinsics" not in camera_data:
+                raise ValueError(f"Camera {camera_id!r} has no intrinsic calibration.")
             cameras[camera_id] = CameraCalibration(
                 intrinsics=CameraIntrinsics.from_dict(camera_data["intrinsics"]),
                 rotation_matrix=camera_data.get("rotation_matrix"),
@@ -82,7 +92,7 @@ class CalibrationProfile:
             )
         return cls(
             name=data["name"],
-            board_config=data["board_config"],
+            board_config=data.get("board_config", {}),
             cameras=cameras,
             version=data.get("version", 0),
         )
