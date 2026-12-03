@@ -44,8 +44,8 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
-from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.estimator import PoseEstimator
+from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
