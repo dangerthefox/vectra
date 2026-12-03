@@ -29,11 +29,23 @@ Launch the studio:
 
 On startup, Vectra displays its branded 10-second splash screen. The first launch then opens Configure Vectra so you can choose recordings, exports, calibration and model folders. These paths are saved in the per-user settings file and can be changed later from Project Explorer → Configure Storage Paths.
 
-Install optional YOLO pose inference for live multi-camera tracking:
+## OpenPose tracking backend
 
-    python -m pip install -e ".[pose]"
-    # Reinstall the contrib build last so cv2.aruco remains available:
-    python -m pip install --force-reinstall --no-deps opencv-contrib-python
+Vectra's live multi-camera tracker now uses **OpenPose BODY_25** through its native Python API. The adapter maps OpenPose's BODY_25 detections into Vectra's current COCO-17 triangulation interface; the additional foot landmarks are retained as a future skeleton/IK extension.
+
+OpenPose is a native C++/Caffe application, not a normal pip dependency. Vectra requires an OpenPose build with **BUILD_PYTHON=ON**, built for the exact Python interpreter and architecture used to launch Vectra. The official Windows portable demo alone is not sufficient because it does not provide the Python binding Vectra needs.
+
+1. Build or install OpenPose for Windows and enable `BUILD_PYTHON=ON` in CMake.
+2. Ensure the BODY_25 model exists at `<OpenPose root>\\models\\pose\\body_25\\pose_iter_584000.caffemodel`.
+3. In Vectra, click **Configure OpenPose Installation** and select the OpenPose root folder. The expected default Python binding location is `<root>\\build\\python\\openpose\\Release`.
+4. If your build uses different locations, set `OPENPOSE_PYTHON_PATH` and/or `OPENPOSE_MODEL_FOLDER` before launching Vectra. `OPENPOSE_ROOT` can also override the selected root.
+
+Official guides:
+- [OpenPose Windows installation](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/installation/0_index.md)
+- [OpenPose Python API and BUILD_PYTHON instructions](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/03_python_api.md)
+- [OpenPose BODY_25 model details](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/01_demo.md)
+
+**License notice:** the upstream OpenPose repository describes its license as non-commercial research use. Review the [official license](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/LICENSE) and obtain appropriate permission before any commercial use or redistribution.
 
 ## Current workspace
 
