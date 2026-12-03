@@ -40,6 +40,7 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.ui.viewport import SkeletonViewport
+from vectra.ui.popout import CameraPopoutWindow
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -73,6 +74,7 @@ class MainWindow(QMainWindow):
         self.camera_manager = CameraManager()
         self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
         self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
+        self._camera_popouts: dict[int | str, CameraPopoutWindow] = {}
         self.project_camera_list: QListWidget | None = None
         self._camera_layout: QVBoxLayout | None = None
         self.network_store = NetworkCameraStore(config.config_dir / "network_cameras.json")
@@ -431,6 +433,9 @@ class MainWindow(QMainWindow):
             lambda _checked=False, selected=source: self._toggle_preview(selected)
         )
         actions.addWidget(toggle)
+        popout = QPushButton("Pop Out")
+        popout.clicked.connect(lambda _checked=False, selected=source, title=name_text: self._popout_camera(selected, title))
+        actions.addWidget(popout)
         actions.addWidget(muted(device_text))
         card_layout.addLayout(actions)
         assert self._camera_layout is not None
@@ -496,7 +501,7 @@ class MainWindow(QMainWindow):
             sha256_fingerprint=profile.sha256_fingerprint if profile else None,
         )
         worker.frame_ready.connect(
-            lambda image, target=preview: self._show_frame(target, image)
+            lambda image, target=preview, selected=source: self._show_frame(target, image, selected)
         )
         worker.frame_timestamped.connect(self._on_camera_timestamp)
         worker.error_occurred.connect(
@@ -513,8 +518,7 @@ class MainWindow(QMainWindow):
             f"Starting preview · {'network camera' if isinstance(source, str) else f'camera {source + 1}'}"
         )
 
-    @staticmethod
-    def _show_frame(target: QLabel, image) -> None:
+    def _show_frame(self, target: QLabel, image, source: int | str | None = None) -> None:
         target.setPixmap(
             QPixmap.fromImage(image).scaled(
                 target.size(),
@@ -522,6 +526,18 @@ class MainWindow(QMainWindow):
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
+        if source in self._camera_popouts:
+            self._camera_popouts[source].set_frame(image)
+
+    def _popout_camera(self, source: int | str, title: str) -> None:
+        window = self._camera_popouts.get(source)
+        if window is None:
+            window = CameraPopoutWindow(title, self)
+            self._camera_popouts[source] = window
+            window.finished.connect(lambda _result, key=source: self._camera_popouts.pop(key, None))
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     @staticmethod
     def _preview_error(target: QLabel, message: str) -> None:
@@ -563,6 +579,9 @@ class MainWindow(QMainWindow):
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self._session_timer.stop()
+        for window in tuple(self._camera_popouts.values()):
+            window.close()
+        self._camera_popouts.clear()
         self.runtime.close()
         self.camera_manager.close_all()
         super().closeEvent(event)
