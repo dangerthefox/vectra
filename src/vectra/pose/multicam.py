@@ -237,49 +237,73 @@ class MultiCameraPoseEngine:
                     })
             candidates[camera_id] = camera_candidates
 
-        # Choose the most confident available view as the association anchor,
-        # unless the user explicitly locked an identity in one of the cameras.
+        # Prefer an unambiguous or explicitly locked view as the anchor. Evaluate
+        # every anchor candidate against the other views so a high-confidence
+        # background person cannot win simply by having a larger detector score.
         available = [key for key, values in candidates.items() if values]
         locked_available = [
             key for key in available if key in self.locked_person_ids
         ]
         anchor_id = (
             locked_available[0] if locked_available else
-            max(available, key=lambda key: max(x["confidence"] for x in candidates[key]))
+            min(available, key=lambda key: (
+                len(candidates[key]),
+                -max(item["confidence"] for item in candidates[key]),
+            ))
             if available else None
         )
         selected: dict[str, dict] = {}
         association_errors: dict[str, float] = {}
         if anchor_id is not None:
-            anchor = max(candidates[anchor_id], key=lambda item: item["confidence"])
-            selected[anchor_id] = anchor
-            association_errors[anchor_id] = 0.0
-            remaining = [key for key in candidates if key != anchor_id and candidates[key]]
-            for camera_id in remaining:
-                scored = []
-                for candidate in candidates[camera_id]:
-                    errors = [
-                        self._epipolar_error(other, candidate)
-                        for other in selected.values()
+            other_ids = [key for key in available if key != anchor_id]
+            hypotheses = []
+            for anchor_candidate in candidates[anchor_id]:
+                hypothesis = {anchor_id: anchor_candidate}
+                errors_for_hypothesis = []
+                for camera_id in other_ids:
+                    scored = [
+                        (
+                            self._epipolar_error(anchor_candidate, candidate),
+                            candidate,
+                        )
+                        for candidate in candidates[camera_id]
                     ]
-                    finite_errors = [value for value in errors if np.isfinite(value)]
-                    score = (
-                        float(np.median(finite_errors))
-                        if finite_errors else float("inf")
-                    )
-                    scored.append((score, candidate))
-                scored.sort(key=lambda item: (
-                    item[0], -item[1]["confidence"]
-                ))
-                best_score, best_candidate = scored[0]
-                if not np.isfinite(best_score):
-                    best_candidate = max(
-                        candidates[camera_id], key=lambda item: item["confidence"]
-                    )
-                selected[camera_id] = best_candidate
-                association_errors[camera_id] = (
-                    float(best_score) if np.isfinite(best_score) else -1.0
+                    scored.sort(key=lambda item: (
+                        item[0], -item[1]["confidence"]
+                    ))
+                    best_error, best_candidate = scored[0]
+                    if not np.isfinite(best_error):
+                        best_candidate = max(
+                            candidates[camera_id],
+                            key=lambda item: item["confidence"],
+                        )
+                    else:
+                        errors_for_hypothesis.append(float(best_error))
+                    hypothesis[camera_id] = best_candidate
+                aggregate_error = (
+                    float(np.median(errors_for_hypothesis))
+                    if errors_for_hypothesis else float("inf")
                 )
+                total_confidence = sum(
+                    item["confidence"] for item in hypothesis.values()
+                )
+                hypotheses.append((
+                    aggregate_error,
+                    -total_confidence,
+                    hypothesis,
+                ))
+            hypotheses.sort(key=lambda item: (item[0], item[1]))
+            _score, _confidence_tiebreak, selected = hypotheses[0]
+            for camera_id, person in selected.items():
+                if camera_id == anchor_id:
+                    association_errors[camera_id] = 0.0
+                else:
+                    error = self._epipolar_error(
+                        selected[anchor_id], person
+                    )
+                    association_errors[camera_id] = (
+                        float(error) if np.isfinite(error) else -1.0
+                    )
 
         observations: dict[str, list[CameraObservation]] = {
             name: [] for name in COCO_KEYPOINTS
