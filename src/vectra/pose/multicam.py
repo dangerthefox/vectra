@@ -118,8 +118,8 @@ class MultiCameraPoseEngine:
         distortion: np.ndarray | None,
     ) -> np.ndarray:
         points = np.asarray(keypoints, dtype=np.float64)
-        if points.shape[0] != 17 or points.shape[1] < 3:
-            raise ValueError("Pose model must return 17 COCO joints with x, y, confidence.")
+        if points.ndim != 2 or points.shape[0] != 17 or points.shape[1] < 3:
+            raise ValueError("Pose model must return an array of 17 COCO joints with x, y, confidence.")
         corrected = points[:, :2].copy()
         finite = np.isfinite(corrected).all(axis=1) & np.isfinite(points[:, 2])
         if np.any(finite):
@@ -213,7 +213,12 @@ class MultiCameraPoseEngine:
                 keypoints = self._undistort_keypoints(
                     detection.keypoints, matrix, distortion
                 )
-                confidence = float(np.clip(detection.confidence, 0.0, 1.0))
+                confidence = float(detection.confidence)
+                if not np.isfinite(confidence):
+                    confidence = float(np.nanmean(keypoints[:, 2]))
+                if not np.isfinite(confidence):
+                    continue
+                confidence = float(np.clip(confidence, 0.0, 1.0))
                 camera_candidates.append({
                     "person_id": int(detection.person_id),
                     "confidence": confidence,
