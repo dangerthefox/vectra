@@ -46,6 +46,7 @@ from vectra.runtime import DemoTrackingRuntime
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
+from vectra.ui.extrinsics_dialog import ExtrinsicsWizardDialog
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -241,6 +242,9 @@ class MainWindow(QMainWindow):
         calibration_button = QPushButton("ChArUco Calibration Wizard")
         calibration_button.clicked.connect(self._open_calibration_wizard)
         layout.addWidget(calibration_button)
+        extrinsics_button = QPushButton("Multi-Camera Extrinsics Wizard")
+        extrinsics_button.clicked.connect(self._open_extrinsics_wizard)
+        layout.addWidget(extrinsics_button)
         self.start_button = QPushButton("Start Live Session")
         self.start_button.setObjectName("Primary")
         self.start_button.setText("Start Demo Tracking")
@@ -295,6 +299,40 @@ class MainWindow(QMainWindow):
         dialog=CalibrationWizardDialog(source,selected,config.calibrations_dir,self,fingerprint)
         dialog.exec()
         if was_running:
+            self._toggle_preview(source)
+
+    def _open_extrinsics_wizard(self) -> None:
+        cameras=[]
+        for key in self._camera_cards:
+            if isinstance(key,int):
+                source=key
+                camera_id=f"usb:{key}"
+                name=f"USB Camera {key+1}"
+                fingerprint=None
+            else:
+                source=str(key).removeprefix("network:")
+                if "://" not in source:
+                    continue
+                profile=self._network_by_url.get(source)
+                camera_id=f"network:{source}"
+                name=profile.name if profile else "Network Camera"
+                fingerprint=profile.sha256_fingerprint if profile else None
+            cameras.append((camera_id,source,name,fingerprint))
+        if len(cameras)<2:
+            QMessageBox.information(self,"Need two cameras","Add or connect at least two cameras before solving extrinsics.")
+            return
+        active=[source for _camera_id,source,_name,_fingerprint in cameras if source in self._preview_workers]
+        for source in active:
+            self._stop_preview(source)
+        try:
+            dialog=ExtrinsicsWizardDialog(cameras,config.calibrations_dir,self)
+        except (FileNotFoundError,ValueError) as error:
+            QMessageBox.warning(self,"Intrinsic calibration required",str(error))
+            for source in active:
+                self._toggle_preview(source)
+            return
+        dialog.exec()
+        for source in active:
             self._toggle_preview(source)
 
     def _toggle_tracking(self) -> None:
