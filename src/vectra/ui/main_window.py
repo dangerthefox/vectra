@@ -527,21 +527,22 @@ class MainWindow(QMainWindow):
 
     def _toggle_live_pose(self) -> None:
         if self._pose_worker is not None:
-            worker = self._pose_worker
             self._disconnect_tracking_packet_sources()
-            worker.stop()
-            self._pose_worker = None
-            self.live_pose_button.setText("Start Real Tracking")
-            self.pose_engine_combo.setEnabled(True)
-            self.statusBar().showMessage("Live pose tracking stopped")
-            self._tracking_state = "Idle"
-            self._pose_model_loaded = False
-            self._filter_active = False
-            self._last_live_trackers = {}
+            self._pose_worker.stop()
+            self.live_pose_button.setText("Stopping tracking…")
+            self.live_pose_button.setEnabled(False)
+            self.statusBar().showMessage("Stopping after the current inference frame…")
+            self._tracking_state = "Stopping"
             self._refresh_inspector()
-            self._tracking_monitor_message("Tracking stopped by user.")
+            self._tracking_monitor_message("Stop requested · waiting for inference to finish safely.")
             return
-        if len(self._camera_cards) < 2:
+        live_source_count = sum(
+            isinstance(key, int) or (
+                isinstance(key, str) and key.startswith("network:")
+            )
+            for key in self._camera_cards
+        )
+        if live_source_count < 2:
             QMessageBox.information(
                 self,
                 "Two live cameras required",
@@ -599,15 +600,24 @@ class MainWindow(QMainWindow):
         except (ValueError,OSError) as error:
             QMessageBox.warning(self,"OSC configuration",str(error))
             return
-        worker=PoseTrackingWorker(engine,self)
-        sources=[]
+        worker = PoseTrackingWorker(engine, self)
+        sources = []
+        started_sources = []
         for camera_id in engine.projections:
-            source=available[camera_id]
+            source = available[camera_id]
             if source not in self._preview_workers:
                 self._toggle_preview(source)
-            preview_worker=self._preview_workers.get(source)
+                if source in self._preview_workers:
+                    started_sources.append(source)
+            preview_worker = self._preview_workers.get(source)
             if preview_worker is None:
-                QMessageBox.warning(self,"Camera unavailable",f"Could not start camera {camera_id}.")
+                self._disconnect_tracking_packet_sources()
+                for started_source in started_sources:
+                    self._stop_preview(started_source)
+                QMessageBox.warning(
+                    self, "Camera unavailable",
+                    f"Could not start camera {camera_id}. Check its connection and try again.",
+                )
                 return
             # Feed the inference mailbox directly from the capture thread.
             # submit_frame is lock-protected and does no image processing; queuing
@@ -753,11 +763,12 @@ class MainWindow(QMainWindow):
     def _live_pose_finished(self) -> None:
         self._disconnect_tracking_packet_sources()
         if self._pose_worker is not None and not self._pose_worker.isRunning():
-            self._pose_worker=None
+            self._pose_worker = None
             self._tracking_state = "Idle"
             self._pose_model_loaded = False
             self._refresh_inspector()
             self.live_pose_button.setText("Start Real Tracking")
+            self.live_pose_button.setEnabled(True)
             self.pose_engine_combo.setEnabled(True)
             self.session_label.setText("●  IDLE")
 
