@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
+
 import numpy as np
 
 from vectra.pose.estimator import PoseResult
@@ -21,6 +23,7 @@ class MediaPipePoseEstimator:
         self.max_people = int(max_people)
         self._landmarker = None
         self._mp = None
+        self._last_timestamp_ms = 0
 
     def load(self) -> None:
         if not self.model_path.is_file():
@@ -41,7 +44,7 @@ class MediaPipePoseEstimator:
 
         options = vision.PoseLandmarkerOptions(
             base_options=python.BaseOptions(model_asset_path=str(self.model_path)),
-            running_mode=vision.RunningMode.IMAGE,
+            running_mode=vision.RunningMode.VIDEO,
             num_poses=self.max_people,
             min_pose_detection_confidence=self.confidence_threshold,
             min_pose_presence_confidence=self.confidence_threshold,
@@ -65,7 +68,9 @@ class MediaPipePoseEstimator:
             image_format=self._mp.ImageFormat.SRGB,
             data=np.ascontiguousarray(rgb),
         )
-        result = self._landmarker.detect(image)
+        timestamp_ms = max(self._last_timestamp_ms + 1, time.monotonic_ns() // 1_000_000)
+        self._last_timestamp_ms = timestamp_ms
+        result = self._landmarker.detect_for_video(image, timestamp_ms)
         height, width = frame.shape[:2]
         detections = []
         for person_id, landmarks in enumerate(result.pose_landmarks or []):
@@ -90,3 +95,4 @@ class MediaPipePoseEstimator:
         if self._landmarker is not None:
             self._landmarker.close()
             self._landmarker = None
+        self._last_timestamp_ms = 0
