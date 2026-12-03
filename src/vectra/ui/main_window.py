@@ -1,13 +1,23 @@
 """Main Vectra motion-capture studio workspace."""
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox,
-    QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
 )
 from loguru import logger
 
 from vectra.cameras.manager import CameraManager
+from vectra.cameras.preview import CameraPreviewWorker
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -39,6 +49,10 @@ class MainWindow(QMainWindow):
         self.resize(1600, 950)
         self.setMinimumSize(1100, 700)
         self.camera_manager = CameraManager()
+        self._preview_workers: dict[int, CameraPreviewWorker] = {}
+        self._camera_cards: dict[int, tuple[QFrame, QLabel, QPushButton]] = {}
+        self._camera_layout: QVBoxLayout | None = None
+        self._camera_empty: QLabel | None = None
         self._build_workspace()
         self.statusBar().showMessage("Ready · No tracking session active")
 
@@ -50,7 +64,9 @@ class MainWindow(QMainWindow):
 
         header = QHBoxLayout()
         brand = QLabel("VECTRA")
-        brand.setStyleSheet("font-size: 19pt; font-weight: 800; letter-spacing: 3px; color: #f3f4f6;")
+        brand.setStyleSheet(
+            "font-size: 19pt; font-weight: 800; letter-spacing: 3px; color: #f3f4f6;"
+        )
         subtitle = muted("MOTION CAPTURE STUDIO  /  WORKSPACE")
         header.addWidget(brand)
         header.addSpacing(12)
@@ -67,7 +83,7 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self._camera_panel())
         splitter.addWidget(self._viewport_panel())
         splitter.addWidget(self._inspector_panel())
-        splitter.setSizes([190, 250, 780, 280])
+        splitter.setSizes([190, 280, 750, 280])
         root_layout.addWidget(splitter, 1)
         self.setCentralWidget(root)
 
@@ -76,27 +92,45 @@ class MainWindow(QMainWindow):
         layout.addWidget(muted("PROJECT"))
         layout.addWidget(QLabel("Untitled Session"))
         tree = QListWidget()
-        tree.addItems(["▾  Cameras", "    Camera 1", "    Camera 2", "▾  Calibration", "    Room Profile", "▾  Recordings", "    Takes", "▾  Presets", "    Default FBT"])
+        tree.addItems(
+            [
+                "▾  Cameras",
+                "    Camera 1",
+                "    Camera 2",
+                "▾  Calibration",
+                "    Room Profile",
+                "▾  Recordings",
+                "    Takes",
+                "▾  Presets",
+                "    Default FBT",
+            ]
+        )
         layout.addWidget(tree, 1)
         export_button = QPushButton("Open Exports Folder")
         export_button.setEnabled(False)
-        export_button.setToolTip("Export folder integration will be added with the recording subsystem.")
+        export_button.setToolTip(
+            "Export folder integration will be added with the recording subsystem."
+        )
         layout.addWidget(export_button)
         return panel
 
     def _camera_panel(self) -> QFrame:
         panel, layout = make_panel("Camera Feeds")
         layout.addWidget(muted("LOCAL DEVICES · USB / UVC"))
-        self.camera_list = QVBoxLayout()
-        self.camera_empty = muted("No cameras discovered yet. Connect a camera, then scan for devices.")
-        self.camera_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.camera_list.addWidget(self.camera_empty)
-        layout.addLayout(self.camera_list, 1)
+        self._camera_layout = QVBoxLayout()
+        self._camera_empty = muted(
+            "No cameras discovered yet. Connect a camera, then scan for devices."
+        )
+        self._camera_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._camera_layout.addWidget(self._camera_empty)
+        layout.addLayout(self._camera_layout, 1)
         scan_button = QPushButton("Scan for Cameras")
         scan_button.setObjectName("Primary")
         scan_button.clicked.connect(self._scan_cameras)
         layout.addWidget(scan_button)
-        layout.addWidget(muted("Network streams and detachable camera windows are planned for the camera subsystem milestone."))
+        layout.addWidget(
+            muted("Network streams and detachable camera windows are planned next.")
+        )
         return panel
 
     def _viewport_panel(self) -> QFrame:
@@ -108,18 +142,35 @@ class MainWindow(QMainWindow):
         layout.addLayout(toolbar)
 
         viewport = QFrame()
-        viewport.setStyleSheet("background-color: #0b0e12; border: 1px solid #252b35; border-radius: 8px;")
+        viewport.setStyleSheet(
+            "background-color: #0b0e12; border: 1px solid #252b35; border-radius: 8px;"
+        )
         viewport_layout = QVBoxLayout(viewport)
         viewport_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        viewport_layout.addWidget(QLabel("◈"), alignment=Qt.AlignmentFlag.AlignCenter)
+        glyph = QLabel("◈")
+        glyph.setStyleSheet("font-size: 36pt; color: #6d5dfc; border: none;")
+        viewport_layout.addWidget(glyph, alignment=Qt.AlignmentFlag.AlignCenter)
         title = QLabel("3D SCENE VIEWPORT")
-        title.setStyleSheet("font-size: 15pt; font-weight: 700; color: #aeb6c4; border: none;")
+        title.setStyleSheet(
+            "font-size: 15pt; font-weight: 700; color: #aeb6c4; border: none;"
+        )
         viewport_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
-        viewport_layout.addWidget(muted("The interactive 3D renderer and live fused skeleton will be connected in a later milestone."), alignment=Qt.AlignmentFlag.AlignCenter)
+        viewport_layout.addWidget(
+            muted(
+                "The interactive 3D renderer and live fused skeleton will be "
+                "connected in a later milestone."
+            ),
+            alignment=Qt.AlignmentFlag.AlignCenter,
+        )
         layout.addWidget(viewport, 1)
 
         timeline, timeline_layout = make_panel("Timeline · Take 001")
-        timeline_layout.addWidget(muted("00:00:00.000     ───────────────────────────────────────────────     00:00:10.000"))
+        timeline_layout.addWidget(
+            muted(
+                "00:00:00.000     ─────────────────────────────────────"
+                "     00:00:10.000"
+            )
+        )
         controls = QHBoxLayout()
         for text in ("⏮", "▶", "⏭", "● Record", "Loop"):
             button = QPushButton(text)
@@ -148,7 +199,9 @@ class MainWindow(QMainWindow):
         self.start_button = QPushButton("Start Live Session")
         self.start_button.setObjectName("Primary")
         self.start_button.setEnabled(False)
-        self.start_button.setToolTip("Live streaming stays disabled until calibration and tracking are implemented and validated.")
+        self.start_button.setToolTip(
+            "Live streaming stays disabled until calibration and tracking are implemented."
+        )
         layout.addWidget(self.start_button)
         zero_button = QPushButton("Send Zero / Reset Pose")
         zero_button.setObjectName("Danger")
@@ -156,6 +209,15 @@ class MainWindow(QMainWindow):
         zero_button.setToolTip("OSC output is not active in this foundation build.")
         layout.addWidget(zero_button)
         return panel
+
+    def _clear_camera_cards(self) -> None:
+        assert self._camera_layout is not None
+        while self._camera_layout.count():
+            item = self._camera_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._camera_cards.clear()
 
     def _scan_cameras(self) -> None:
         self.statusBar().showMessage("Scanning local camera devices…")
@@ -167,24 +229,106 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Camera scan failed")
             return
 
-        while self.camera_list.count():
-            item = self.camera_list.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_camera_cards()
         if not devices:
-            self.camera_list.addWidget(muted("No usable local cameras found. Check permissions and connections, then scan again."))
+            assert self._camera_layout is not None
+            self._camera_layout.addWidget(
+                muted(
+                    "No usable local cameras found. Check permissions and connections, "
+                    "then scan again."
+                )
+            )
         for device in devices:
             card = QFrame()
-            card.setStyleSheet("background-color: #11151b; border: 1px solid #303744; border-radius: 6px;")
+            card.setStyleSheet(
+                "background-color: #11151b; border: 1px solid #303744; border-radius: 6px;"
+            )
             card_layout = QVBoxLayout(card)
-            card_layout.addWidget(QLabel(device.name))
-            card_layout.addWidget(muted(f"Device index {device.index} · {device.identifier}"))
-            card_layout.addWidget(muted("Discovered · Preview capture is the next camera milestone"))
-            self.camera_list.addWidget(card)
-        self.camera_list.addStretch(1)
-        self.statusBar().showMessage(f"Camera scan complete · {len(devices)} usable device(s) found")
+            name = QLabel(device.name)
+            card_layout.addWidget(name)
+            preview = QLabel("Preview stopped")
+            preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            preview.setMinimumHeight(112)
+            preview.setStyleSheet(
+                "background: #090b0e; color: #737d8d; border: 1px solid #252b35;"
+            )
+            card_layout.addWidget(preview)
+            actions = QHBoxLayout()
+            toggle = QPushButton("Start Preview")
+            toggle.clicked.connect(
+                lambda _checked=False, index=device.index: self._toggle_preview(index)
+            )
+            actions.addWidget(toggle)
+            actions.addWidget(muted(f"Device {device.index}"))
+            card_layout.addLayout(actions)
+            assert self._camera_layout is not None
+            self._camera_layout.addWidget(card)
+            self._camera_cards[device.index] = (card, preview, toggle)
+        assert self._camera_layout is not None
+        self._camera_layout.addStretch(1)
+        self.statusBar().showMessage(
+            f"Camera scan complete · {len(devices)} usable device(s) found"
+        )
+
+    def _toggle_preview(self, index: int) -> None:
+        if index in self._preview_workers:
+            self._stop_preview(index)
+            return
+
+        card_data = self._camera_cards.get(index)
+        if card_data is None:
+            return
+        _card, preview, toggle = card_data
+        worker = CameraPreviewWorker(index, self)
+        worker.frame_ready.connect(
+            lambda image, target=preview: self._show_frame(target, image)
+        )
+        worker.error_occurred.connect(
+            lambda message, target=preview: self._preview_error(target, message)
+        )
+        worker.finished.connect(lambda device=index: self._preview_finished(device))
+        self._preview_workers[index] = worker
+        preview.setText("Connecting…")
+        toggle.setText("Stop Preview")
+        worker.start()
+        self.statusBar().showMessage(f"Starting preview · Camera {index + 1}")
+
+    @staticmethod
+    def _show_frame(target: QLabel, image) -> None:
+        target.setPixmap(
+            QPixmap.fromImage(image).scaled(
+                target.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    @staticmethod
+    def _preview_error(target: QLabel, message: str) -> None:
+        target.setPixmap(QPixmap())
+        target.setText(message)
+
+    def _preview_finished(self, index: int) -> None:
+        self._preview_workers.pop(index, None)
+        card_data = self._camera_cards.get(index)
+        if card_data is not None:
+            _card, _preview, toggle = card_data
+            toggle.setText("Start Preview")
+
+    def _stop_preview(self, index: int) -> None:
+        worker = self._preview_workers.get(index)
+        if worker is not None:
+            worker.stop()
+            self._preview_workers.pop(index, None)
+        card_data = self._camera_cards.get(index)
+        if card_data is not None:
+            _card, preview, toggle = card_data
+            preview.setPixmap(QPixmap())
+            preview.setText("Preview stopped")
+            toggle.setText("Start Preview")
 
     def closeEvent(self, event) -> None:
+        for index in tuple(self._preview_workers):
+            self._stop_preview(index)
         self.camera_manager.close_all()
         super().closeEvent(event)
