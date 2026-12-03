@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QApplication, QLabel, QSplashScreen, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QSplashScreen
 
 from vectra import __version__
 from vectra.config import config
