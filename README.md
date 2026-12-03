@@ -1,0 +1,82 @@
+# Vectra
+
+**Vectra** is a desktop motion-capture studio for real-time multi-camera 3D full-body pose tracking and VR integration.
+
+The project is being built in deliberate, testable stages. This first foundation establishes the Python package, desktop workspace, configuration, logging, and local camera-device discovery. Calibration, tracking, fusion, and transport will be added as independent subsystems.
+
+## Requirements
+
+- Python 3.11 or newer
+- Windows, Linux, or macOS desktop environment
+- Optional: cameras supported by OpenCV
+
+Python 3.14 is within the declared interpreter range. Some optional machine-learning packages may lag behind the newest Python release; install those separately when needed.
+
+## Install
+
+    git clone https://github.com/dangerthefox/vectra.git
+    cd vectra
+    python -m venv .venv
+    # Windows PowerShell: .venv\\Scripts\\Activate.ps1
+    # Linux/macOS: source .venv/bin/activate
+    python -m pip install --upgrade pip
+    python -m pip install -e ".[dev]"
+
+Launch the studio:
+
+    vectra
+    # or: python -m vectra
+
+Install optional YOLO pose inference when ready:
+
+    python -m pip install -e ".[pose]"
+
+## Current workspace
+
+- Project explorer and workspace navigation
+- Connected-camera workspace with device discovery
+- Central 3D viewport foundation
+- Inspector panels for session, calibration, tracking, and OSC
+- Dark studio theme and centralized application settings
+- Structured logging and initial automated tests
+
+Camera discovery uses OpenCV and may take a few seconds while checking device indices. Network stream configuration and continuous capture are part of the camera subsystem milestone.
+
+## Planned subsystems
+
+1. Camera capture, synchronization, reconnection, and pop-out views
+2. ChArUco intrinsics/extrinsics calibration and profile management
+3. Per-camera 2D pose inference and person selection
+4. Confidence-weighted multi-view triangulation and 3D skeleton solving
+5. Filtering, anatomical constraints, floor alignment, and optional IMU fusion
+6. OSC output for VRChat, Resonite, and SlimeVR plus a custom data relay
+7. Motion recording, playback, and BVH/CSV/JSON export
+
+## Repository layout
+
+    src/vectra/
+      app.py
+      config.py
+      logging_setup.py
+      cameras/
+      core/
+      ui/
+    tests/
+    docs/
+    assets/
+    calibrations/
+    models/
+    recordings/
+    exports/
+
+## Development
+
+    pytest
+    ruff check .
+    ruff format --check .
+
+See docs/architecture.md for subsystem boundaries and implementation order.
+
+## Branding assets
+
+The supplied Vectra logo and workspace reference are intended to live in assets/branding/. They will be integrated after verifying the uploaded image formats and dimensions.
