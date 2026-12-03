@@ -106,6 +106,7 @@ class MainWindow(QMainWindow):
         self._tracking_monitor_status: QLabel | None = None
         self._tracking_monitor_details: QTextEdit | None = None
         self._live_pose_sources: list[int | str] = []
+        self._tracking_packet_slots: dict[int | str, object] = {}
         self._active_calibration_profile = None
         self._tracking_state = "Idle"
         self._pose_model_loaded = False
@@ -526,9 +527,10 @@ class MainWindow(QMainWindow):
 
     def _toggle_live_pose(self) -> None:
         if self._pose_worker is not None:
-            worker=self._pose_worker
-            self._pose_worker=None
+            worker = self._pose_worker
+            self._disconnect_tracking_packet_sources()
             worker.stop()
+            self._pose_worker = None
             self.live_pose_button.setText("Start Real Tracking")
             self.pose_engine_combo.setEnabled(True)
             self.statusBar().showMessage("Live pose tracking stopped")
@@ -610,10 +612,13 @@ class MainWindow(QMainWindow):
             # Feed the inference mailbox directly from the capture thread.
             # submit_frame is lock-protected and does no image processing; queuing
             # every 30 FPS frame through the GUI thread can otherwise build latency.
-            preview_worker.frame_packet_ready.connect(
-                lambda packet,cid=camera_id,target=worker: target.submit_packet(packet,cid),
-                Qt.ConnectionType.DirectConnection,
+            packet_slot = (
+                lambda packet, cid=camera_id, target=worker: target.submit_packet(packet, cid)
             )
+            preview_worker.frame_packet_ready.connect(
+                packet_slot, Qt.ConnectionType.DirectConnection
+            )
+            self._tracking_packet_slots[source] = packet_slot
             sources.append(source)
         self._show_tracking_monitor()
         self._tracking_monitor_message(
@@ -734,7 +739,19 @@ class MainWindow(QMainWindow):
         self._tracking_monitor_message("ERROR: " + message)
         logger.error(message)
 
+    def _disconnect_tracking_packet_sources(self) -> None:
+        """Detach capture-thread callbacks before a tracking worker is stopped."""
+        for source, slot in tuple(self._tracking_packet_slots.items()):
+            preview_worker = self._preview_workers.get(source)
+            if preview_worker is not None:
+                try:
+                    preview_worker.frame_packet_ready.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
+        self._tracking_packet_slots.clear()
+
     def _live_pose_finished(self) -> None:
+        self._disconnect_tracking_packet_sources()
         if self._pose_worker is not None and not self._pose_worker.isRunning():
             self._pose_worker=None
             self._tracking_state = "Idle"
@@ -1439,6 +1456,7 @@ class MainWindow(QMainWindow):
         # QThread to finish before Qt destroys the owning window.
         if self._pose_worker is not None:
             worker = self._pose_worker
+            self._disconnect_tracking_packet_sources()
             worker.stop()
             worker.wait()
             self._pose_worker = None
