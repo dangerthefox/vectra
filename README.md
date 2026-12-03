@@ -27,9 +27,11 @@ Launch the studio:
     vectra
     # or: python -m vectra
 
-Install optional YOLO pose inference when ready:
+Install optional YOLO pose inference for live multi-camera tracking:
 
     python -m pip install -e ".[pose]"
+    # Reinstall the contrib build last so cv2.aruco remains available:
+    python -m pip install --force-reinstall --no-deps opencv-contrib-python
 
 ## Current workspace
 
