@@ -117,13 +117,22 @@ def average_relative_extrinsics(
             max(0.03, float(np.median(translation_distances)) + 3.0 * 1.4826 * translation_mad),
         )
 
-        rotation_mean = rotations.mean(axis=0)
-        u, _, vt = np.linalg.svd(rotation_mean)
-        correction = np.eye(3)
-        correction[2, 2] = np.linalg.det(u @ vt)
-        mean_rotation = u @ correction @ vt
-        relative = np.einsum("nij,jk->nik", rotations, mean_rotation.T)
-        cos_angles = np.clip((np.trace(relative, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0)
+        # Use a rotation medoid for outlier detection so one bad planar-PnP
+        # solution cannot pull the initial mean away from the valid cluster.
+        pairwise_angles = np.empty((len(rotations), len(rotations)), dtype=float)
+        for index, candidate in enumerate(rotations):
+            relative_candidates = np.einsum("nij,jk->nik", rotations, candidate.T)
+            cos_candidates = np.clip(
+                (np.trace(relative_candidates, axis1=1, axis2=2) - 1.0) / 2.0,
+                -1.0, 1.0,
+            )
+            pairwise_angles[index] = np.arccos(cos_candidates)
+        medoid_index = int(np.argmin(np.median(pairwise_angles, axis=1)))
+        rotation_reference = rotations[medoid_index]
+        relative = np.einsum("nij,jk->nik", rotations, rotation_reference.T)
+        cos_angles = np.clip(
+            (np.trace(relative, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0
+        )
         rotation_angles = np.arccos(cos_angles)
         rotation_median = float(np.median(rotation_angles))
         rotation_mad = float(np.median(np.abs(rotation_angles - rotation_median)))
