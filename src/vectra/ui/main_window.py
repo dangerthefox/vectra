@@ -60,7 +60,6 @@ class MainWindow(QMainWindow):
         self.camera_manager = CameraManager()
         self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
         self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
-        self._network_by_url = {profile.url: profile for profile in self._network_profiles}
         self.project_camera_list: QListWidget | None = None
         self._camera_layout: QVBoxLayout | None = None
         self.network_store = NetworkCameraStore(config.config_dir / "network_cameras.json")
@@ -71,6 +70,7 @@ class MainWindow(QMainWindow):
             logger.exception("Could not load saved network cameras")
             self._network_profiles = []
             QMessageBox.warning(self, "Saved cameras could not be loaded", str(error))
+        self._network_by_url = {profile.url: profile for profile in self._network_profiles}
         self._camera_empty: QLabel | None = None
         self._build_workspace()
         for profile in self._network_profiles:
