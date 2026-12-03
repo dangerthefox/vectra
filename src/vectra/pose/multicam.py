@@ -117,7 +117,7 @@ class MultiCameraPoseEngine:
         observations: dict[str, list[CameraObservation]] = {
             name: [] for name in COCO_KEYPOINTS
         }
-        people: dict[str, int] = {}
+        people: dict[str, int] = {}\n        camera_report: dict[str, dict] = {}
 
         for camera_id, frame in frames.items():
             if camera_id not in self.projections or frame is None:
