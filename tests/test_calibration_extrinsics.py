@@ -56,6 +56,7 @@ def test_average_relative_extrinsics_rejects_outlier_and_averages_samples():
     assert np.allclose(result["side"].translation, [-3.044, 0.01, 0.0], atol=0.01)
     assert diagnostics["side"]["samples_rejected"] == 1
     assert diagnostics["side"]["samples_used"] == 7
+    assert diagnostics["side"]["rotation_spread_deg"] < 0.5
 
 
 def test_average_relative_extrinsics_requires_consistent_captures():
