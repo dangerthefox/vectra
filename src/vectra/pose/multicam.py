@@ -223,6 +223,8 @@ class MultiCameraPoseEngine:
                     "person_id": int(detection.person_id),
                     "confidence": confidence,
                     "keypoints": keypoints,
+                    "raw_keypoints": np.asarray(detection.keypoints, dtype=np.float64).copy(),
+                    "bbox": detection.bbox,
                     "projection": projection,
                 })
             locked_id = self.locked_person_ids.get(camera_id)
@@ -309,6 +311,8 @@ class MultiCameraPoseEngine:
             name: [] for name in COCO_KEYPOINTS
         }
         people: dict[str, int] = {}
+        camera_keypoints: dict[str, list[list[float]]] = {}
+        camera_bboxes: dict[str, list[float] | None] = {}
         for camera_id, person in selected.items():
             people[camera_id] = person["person_id"]
             camera_report[camera_id].update({
@@ -320,6 +324,11 @@ class MultiCameraPoseEngine:
                 ),
             })
             keypoints = person["keypoints"]
+            camera_keypoints[camera_id] = person["raw_keypoints"].tolist()
+            bbox = person.get("bbox")
+            camera_bboxes[camera_id] = (
+                [float(value) for value in bbox] if bbox is not None else None
+            )
             for index, name in enumerate(COCO_KEYPOINTS):
                 x, y, score = keypoints[index]
                 if not np.isfinite(x) or not np.isfinite(y) or not np.isfinite(score):
@@ -352,6 +361,8 @@ class MultiCameraPoseEngine:
             "confidence": confidence,
             "reprojection_error_px": residuals,
             "selected_people": people,
+            "camera_keypoints": camera_keypoints,
+            "camera_bboxes": camera_bboxes,
             "camera_diagnostics": camera_report,
             "joint_diagnostics": joint_diagnostics,
             "rejection_counts": reason_counts,
