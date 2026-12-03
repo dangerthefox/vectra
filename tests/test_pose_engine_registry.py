@@ -68,7 +68,11 @@ def test_rtmpose_adapter_converts_mmpose_coco_output(monkeypatch):
     assert np.allclose(detections[0].keypoints[0], [0, 1, 0.9])
 
 
-def test_mediapipe_model_missing_reports_configuration_path(tmp_path):
+def test_mediapipe_model_download_failure_is_reported(tmp_path, monkeypatch):
+    def fail_download(_path):
+        raise RuntimeError("network unavailable")
+
+    monkeypatch.setattr("vectra.pose.mediapipe.ensure_mediapipe_full", fail_download)
     estimator = MediaPipePoseEstimator(tmp_path / "missing.task")
-    with pytest.raises(RuntimeError, match="model is missing"):
+    with pytest.raises(RuntimeError, match="download failed"):
         estimator.load()
