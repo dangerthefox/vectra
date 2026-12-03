@@ -240,14 +240,16 @@ class MainWindow(QMainWindow):
     def _add_network_camera(self) -> None:
         """Add an RTSP or HTTP(S) camera stream by URL."""
         url, accepted = QInputDialog.getText(
-            self, "Add Network Camera",
+            self,
+            "Add Network Camera",
             "Camera stream URL (RTSP / HTTP / HTTPS):",
         )
         if not accepted:
             return
         url = url.strip()
         parsed = urlparse(url)
-        if parsed.scheme.lower() not in {"rtsp", "rtsps", "http", "https"} or not parsed.netloc:
+        supported_schemes = {"rtsp", "rtsps", "http", "https"}
+        if parsed.scheme.lower() not in supported_schemes or not parsed.netloc:
             QMessageBox.warning(
                 self, "Invalid stream URL",
                 "Enter a complete RTSP, RTSP-over-TLS, HTTP, or HTTPS URL.",
@@ -258,7 +260,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("That network camera is already in the list")
             return
         self._add_camera_card(
-            source_id, url, f"Network Camera · {parsed.hostname or 'Stream'}", "Network"
+            source_id,
+            url,
+            f"Network Camera · {parsed.hostname or 'Stream'}",
+            "Network",
         )
 
     def _add_camera_card(
@@ -359,7 +364,9 @@ class MainWindow(QMainWindow):
         worker.error_occurred.connect(
             lambda message, target=preview: self._preview_error(target, message)
         )
-        worker.finished.connect(lambda selected=source: self._preview_finished(selected))
+        worker.finished.connect(
+            lambda selected=source: self._preview_finished(selected)
+        )
         self._preview_workers[source] = worker
         preview.setText("Connecting…")
         toggle.setText("Stop Preview")
