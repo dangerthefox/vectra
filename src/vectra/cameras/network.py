@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import re
+import socket
+import ssl
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -24,6 +26,28 @@ def normalize_sha256_fingerprint(value: str | None) -> str | None:
     if not _SHA256_RE.fullmatch(normalized):
         raise ValueError("Certificate SHA-256 must contain exactly 64 hexadecimal characters.")
     return normalized
+
+
+def discover_https_certificate_sha256(url: str, timeout: float = 5.0) -> str:
+    """Fetch an HTTPS server certificate and return its SHA-256 fingerprint.
+
+    This is trust-on-first-use: the certificate is fetched without CA validation,
+    then its fingerprint is pinned for subsequent MJPEG preview connections.
+    """
+    clean_url = validate_stream_url(url)
+    parsed = urlparse(clean_url)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError("Certificate discovery requires an HTTPS camera URL.")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    port = parsed.port or 443
+    with socket.create_connection((parsed.hostname, port), timeout=timeout) as raw_socket:
+        with context.wrap_socket(raw_socket, server_hostname=parsed.hostname) as tls_socket:
+            certificate = tls_socket.getpeercert(binary_form=True)
+    if not certificate:
+        raise RuntimeError("The HTTPS camera did not provide a TLS certificate.")
+    return certificate_sha256_from_der(certificate)
 
 
 def validate_stream_url(url: str) -> str:
@@ -55,8 +79,6 @@ class NetworkCameraProfile:
             raise ValueError("Camera name cannot be empty.")
         clean_url = validate_stream_url(url)
         fingerprint = normalize_sha256_fingerprint(sha256_fingerprint)
-        if urlparse(clean_url).scheme.lower() == "https" and fingerprint is None:
-            raise ValueError("Enter the HTTPS camera certificate SHA-256 fingerprint.")
         return cls(
             id=uuid4().hex,
             name=clean_name,
