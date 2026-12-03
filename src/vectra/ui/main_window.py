@@ -307,6 +307,9 @@ class MainWindow(QMainWindow):
         toolbar.addStretch(1)
         self.tracking_metrics_label = muted("FPS: — · inference: — ms · camera skew: — ms")
         toolbar.addWidget(self.tracking_metrics_label)
+        self.frame_view_button = QPushButton("Frame Skeleton")
+        self.frame_view_button.clicked.connect(self._frame_view)
+        toolbar.addWidget(self.frame_view_button)
         toolbar.addWidget(QLabel("Perspective"))
         layout.addLayout(toolbar)
 
@@ -538,6 +541,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Stopping after the current inference frame…")
             self._tracking_state = "Stopping"
             self._refresh_inspector()
+            self.tracking_metrics_label.setText("FPS: — · inference: — ms · camera skew: — ms")
             self._tracking_monitor_message("Stop requested · waiting for inference to finish safely.")
             return
         live_source_count = sum(
@@ -655,6 +659,11 @@ class MainWindow(QMainWindow):
         self.session_label.setText("●  TRACKING · LIVE")
         worker.start()
 
+    def _frame_view(self) -> None:
+        frame = getattr(self.viewport_widget, "frame_skeleton", None)
+        if callable(frame):
+            frame()
+
     def _on_live_pose(self, result: dict) -> None:
         joints = result.get("fbt", {})
         selected = result.get("selected_people", {})
@@ -692,6 +701,9 @@ class MainWindow(QMainWindow):
             f"Selected detector IDs: {selected or 'none'}",
             f"Frame-pair skew: {skew_ms:.2f} ms · processed sets: {result.get('processed_sets', 0)}",
             f"Synchronizer: pairs={sync.get('paired_sets', 0)} · skew drops={sync.get('dropped_skew', 0)}",
+            f"Frame drops: overflow={sum(sync.get('dropped_overflow', {}).values())} · "
+            f"stale={sum(sync.get('dropped_stale', {}).values())} · "
+            f"out-of-order={sum(sync.get('ignored_out_of_order', {}).values())}",
             f"3D COCO joints: {len(reconstructed)} / 17",
             f"Usable FBT trackers: {len(joints)}",
             f"Thresholds: confidence >= {thresholds.get('min_confidence', 0.2):.2f} · "
@@ -724,7 +736,7 @@ class MainWindow(QMainWindow):
             for name, detail in rejected[:8]:
                 lines.append(
                     f"{name}: {detail.get('reason')} · "
-                    f"views={detail.get('usable_views')}/2"
+                    f"views={detail.get('usable_views')}/{len(camera_details)}"
                 )
                 for view in detail.get("views", []):
                     lines.append(
