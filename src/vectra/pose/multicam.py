@@ -63,7 +63,8 @@ class MultiCameraPoseEngine:
         )
         return {
             "joints_3d":joints,
-            "fbt":map_coco_to_fbt(joints),\n            "rotations":estimate_tracker_rotations(map_coco_to_fbt(joints)),
+            "fbt":map_coco_to_fbt(joints),
+            "rotations":estimate_tracker_rotations(map_coco_to_fbt(joints)),
             "confidence":confidence,
             "reprojection_error_px":residuals,
             "selected_people":people,
