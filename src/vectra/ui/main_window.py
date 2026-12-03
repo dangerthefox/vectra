@@ -1,16 +1,15 @@
 """Main Vectra motion-capture studio workspace."""
 
 import ssl
-
-from datetime import datetime
 import time
+from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap, QDesktopServices
+from PySide6.QtCore import QTimer, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
-    QCheckBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -28,7 +27,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from loguru import logger
-from PySide6.QtCore import QUrl
 
 from vectra.cameras.manager import CameraManager
 from vectra.cameras.network import (
@@ -299,7 +297,9 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(f"Take saved · {path}")
 
     def _configure_osc(self, enabled: bool) -> None:
-        if enabled and not self._session_started:
+        if self._session_started:
+            self.runtime.osc.enabled = enabled
+        elif enabled:
             self.statusBar().showMessage("OSC will be enabled when the next session starts")
         self.osc_host.setEnabled(not enabled)
         self.osc_port.setEnabled(not enabled)
