@@ -161,6 +161,11 @@ class MainWindow(QMainWindow):
         self.project_camera_list.addItem("Cameras · none connected")
         self.project_camera_list.itemDoubleClicked.connect(self._project_camera_activated)
         layout.addWidget(self.project_camera_list, 1)
+        remove_project_camera_button = QPushButton("Remove Selected Camera")
+        remove_project_camera_button.setObjectName("Danger")
+        remove_project_camera_button.setToolTip("Remove the selected camera or clip from this project")
+        remove_project_camera_button.clicked.connect(self._remove_selected_project_camera)
+        layout.addWidget(remove_project_camera_button)
         export_button = QPushButton("Open Exports Folder")
         export_button.clicked.connect(self._open_exports_folder)
         layout.addWidget(export_button)
@@ -734,6 +739,21 @@ class MainWindow(QMainWindow):
         source = item.data(Qt.ItemDataRole.UserRole)
         if source is not None:
             self._toggle_preview(source)
+
+    def _remove_selected_project_camera(self) -> None:
+        """Remove the camera or clip currently selected in Project Explorer."""
+        if self.project_camera_list is None:
+            return
+        item = self.project_camera_list.currentItem()
+        if item is None:
+            QMessageBox.information(
+                self, "Select a camera", "Choose a camera or recorded clip in Project Explorer first."
+            )
+            return
+        source = item.data(Qt.ItemDataRole.UserRole)
+        if source is None:
+            return
+        self._remove_camera(source)
 
     def _refresh_project_camera_list(self) -> None:
         if self.project_camera_list is None:
