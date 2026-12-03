@@ -53,15 +53,20 @@ class NetworkCameraStore:
             return []
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("Network-camera profile file must contain a JSON object.")
             if payload.get("schema_version") != self.SCHEMA_VERSION:
                 raise ValueError("Unsupported network-camera profile schema.")
+            cameras = payload.get("cameras", [])
+            if not isinstance(cameras, list):
+                raise ValueError("Network-camera profiles must be stored in a list.")
             profiles = [
                 NetworkCameraProfile(
                     id=str(item["id"]),
                     name=str(item["name"]),
                     url=validate_stream_url(str(item["url"])),
                 )
-                for item in payload.get("cameras", [])
+                for item in cameras
             ]
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError(f"Could not read network-camera profiles: {error}") from error
