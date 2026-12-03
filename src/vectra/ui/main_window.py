@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDockWidget,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -117,6 +120,7 @@ class MainWindow(QMainWindow):
         self._last_live_trackers = {}
         self._last_pose_update_time: float | None = None
         self._live_pose_fps = 0.0
+        self._last_osc_log_time = 0.0
         saved_openpose_root = config.config_dir / "openpose_root.txt"
         configured_openpose_root = os.environ.get("OPENPOSE_ROOT")
         if configured_openpose_root:
@@ -192,6 +196,29 @@ class MainWindow(QMainWindow):
         splitter.setSizes([180, 270, 720, 270])
         root_layout.addWidget(splitter, 1)
         self.setCentralWidget(root)
+
+        self.osc_debug_dock = QDockWidget("OSC Debug Logger", self)
+        self.osc_debug_dock.setObjectName("OscDebugLoggerDock")
+        self.osc_debug_dock.setAllowedAreas(
+            Qt.DockWidgetArea.BottomDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self.osc_debug_log = QPlainTextEdit()
+        self.osc_debug_log.setReadOnly(True)
+        self.osc_debug_log.setMaximumBlockCount(500)
+        self.osc_debug_log.setPlaceholderText(
+            "OSC transmit events, reset commands and relay state appear here."
+        )
+        self.osc_debug_dock.setWidget(self.osc_debug_log)
+        self.osc_debug_dock.setMinimumHeight(110)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.osc_debug_dock)
+        view_menu = self.menuBar().addMenu("View")
+        view_menu.addAction(self.osc_debug_dock.toggleViewAction())
+        self._append_osc_debug("Vectra session ready · OSC output disabled")
+
+    def _append_osc_debug(self, message: str) -> None:
+        if hasattr(self, "osc_debug_log"):
+            stamp = datetime.now().strftime("%H:%M:%S")
+            self.osc_debug_log.appendPlainText(f"[{stamp}] {message}")
 
     def _refresh_inspector(self) -> None:
         """Reflect live application state instead of static placeholder values."""
@@ -379,6 +406,46 @@ class MainWindow(QMainWindow):
             self.inspector_labels[key] = detail
             group_layout.addWidget(detail)
             layout.addWidget(group)
+
+        filter_group, filter_layout = make_panel("ONE-EURO PARAMETERS")
+        filter_form = QFormLayout()
+        self.filter_min_cutoff = QDoubleSpinBox()
+        self.filter_min_cutoff.setRange(0.1, 20.0)
+        self.filter_min_cutoff.setDecimals(2)
+        self.filter_min_cutoff.setSingleStep(0.1)
+        self.filter_min_cutoff.setValue(self.runtime.filters.min_cutoff)
+        self.filter_min_cutoff.setSuffix(" Hz")
+        self.filter_min_cutoff.valueChanged.connect(self._set_filter_min_cutoff)
+        filter_form.addRow("Min cutoff", self.filter_min_cutoff)
+        self.filter_beta = QDoubleSpinBox()
+        self.filter_beta.setRange(0.0, 5.0)
+        self.filter_beta.setDecimals(3)
+        self.filter_beta.setSingleStep(0.01)
+        self.filter_beta.setValue(self.runtime.filters.beta)
+        self.filter_beta.valueChanged.connect(self._set_filter_beta)
+        filter_form.addRow("Beta", self.filter_beta)
+        filter_layout.addLayout(filter_form)
+        layout.addWidget(filter_group)
+
+        tracker_group, tracker_layout = make_panel("FBT TRACKERS")
+        self.tracker_checks: dict[str, QCheckBox] = {}
+        self.tracker_readouts: dict[str, QLabel] = {}
+        for tracker_name in (
+            "head", "hip", "chest", "left_elbow", "right_elbow",
+            "left_knee", "right_knee", "left_foot", "right_foot",
+        ):
+            row = QHBoxLayout()
+            check = QCheckBox(tracker_name.replace("_", " ").title())
+            check.setChecked(True)
+            self.tracker_checks[tracker_name] = check
+            readout = muted("—")
+            readout.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.tracker_readouts[tracker_name] = readout
+            row.addWidget(check)
+            row.addStretch(1)
+            row.addWidget(readout)
+            tracker_layout.addLayout(row)
+        layout.addWidget(tracker_group)
 
         calibration_button = QPushButton("ArUco Calibration Wizard")
         calibration_button.clicked.connect(self._open_calibration_wizard)
