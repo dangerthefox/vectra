@@ -11,11 +11,10 @@ from vectra.pose.directml import DirectMLPoseEstimator
 from vectra.pose.estimator import PoseEstimator
 from vectra.pose.mediapipe import MEDIAPIPE_TO_COCO17, MediaPipePoseEstimator
 from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
-from vectra.pose.rtmpose import RTMPoseEstimator
 
 
 def test_registry_exposes_all_five_engines():
-    assert set(POSE_ENGINES) == {"openpose", "mediapipe", "rtmpose", "yolo", "directml"}
+    assert set(POSE_ENGINES) == {"openpose", "mediapipe", "yolo", "directml"}
 
 
 def test_registry_creates_yolo_without_loading_optional_package(tmp_path):
@@ -41,33 +40,6 @@ def test_mediapipe_mapping_has_unique_17_coco_landmarks():
     assert len(set(MEDIAPIPE_TO_COCO17)) == 17
     assert MEDIAPIPE_TO_COCO17[0] == 0
     assert MEDIAPIPE_TO_COCO17[5:7] == (11, 12)
-
-
-def test_rtmpose_adapter_converts_mmpose_coco_output(monkeypatch):
-    class FakeInferencer:
-        def __init__(self, pose2d, pose2d_weights=None):
-            assert pose2d == "rtmpose-m_8xb256-420e_coco-256x192"
-            assert pose2d_weights == "cached-rtmpose.pth"
-
-        def __call__(self, _frame, return_vis=False):
-            yield {"predictions": [[{
-                "keypoints": [[float(i), float(i + 1)] for i in range(17)],
-                "keypoint_scores": [0.9] * 17,
-            }]]}
-
-    apis = types.ModuleType("mmpose.apis")
-    apis.MMPoseInferencer = FakeInferencer
-    monkeypatch.setattr("vectra.pose.rtmpose.ensure_rtmpose_m", lambda _folder: __import__("pathlib").Path("cached-rtmpose.pth"))
-    package = types.ModuleType("mmpose")
-    package.apis = apis
-    monkeypatch.setitem(sys.modules, "mmpose", package)
-    monkeypatch.setitem(sys.modules, "mmpose.apis", apis)
-
-    estimator = RTMPoseEstimator()
-    detections = estimator.infer(np.zeros((480, 640, 3), dtype=np.uint8))
-    assert len(detections) == 1
-    assert detections[0].keypoints.shape == (17, 3)
-    assert np.allclose(detections[0].keypoints[0], [0, 1, 0.9])
 
 
 def test_mediapipe_model_download_failure_is_reported(tmp_path, monkeypatch):
