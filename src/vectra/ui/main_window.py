@@ -308,13 +308,12 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         _label,source,fingerprint=next(item for item in choices if item[0]==selected)
-        was_running = source in self._preview_workers
-        if was_running:
-            self._stop_preview(source)
-        dialog=CalibrationWizardDialog(source,selected,config.calibrations_dir,self,fingerprint)
+        preview_worker = self._preview_workers.get(source)
+        dialog=CalibrationWizardDialog(
+            source, selected, config.calibrations_dir, self, fingerprint,
+            preview_worker=preview_worker,
+        )
         dialog.exec()
-        if was_running:
-            self._toggle_preview(source)
 
     def _open_extrinsics_wizard(self) -> None:
         cameras=[]
