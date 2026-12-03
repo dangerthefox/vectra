@@ -70,14 +70,13 @@ def test_download_model_reuses_verified_existing_file(tmp_path, monkeypatch):
     assert result == target
 
 
-
 def test_openpose_uses_verified_mirror_before_upstream_fallback(tmp_path, monkeypatch):
     attempted = []
 
     def fake_download(url, destination, **kwargs):
         attempted.append(url)
         assert kwargs["sha256"] == model_assets.OPENPOSE_BODY25_SHA256
-        assert kwargs["min_bytes"] == 100 * 1024 * 1024
+        assert kwargs["min_bytes"] == 100_000_000
         if len(attempted) == 1:
             raise RuntimeError("HTTP Error 502: Bad Gateway")
         return destination
