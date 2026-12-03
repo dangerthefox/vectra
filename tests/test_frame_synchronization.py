@@ -44,3 +44,24 @@ def test_does_not_accept_duplicate_or_out_of_order_sequences() -> None:
     sync.push(packet("front", 110, 1))
 
     assert sync.stats()["front"] == 1
+
+
+def test_reports_overflow_stale_out_of_order_and_pair_counters() -> None:
+    sync = FrameSynchronizer(["front", "side"], max_queue=2, max_age_ms=100)
+    sync.push(packet("front", 10, 1))
+    sync.push(packet("front", 20, 2))
+    sync.push(packet("front", 30, 3))
+    sync.push(packet("front", 25, 2))
+    sync.push(packet("side", 30, 1))
+
+    pair = sync.pop_synchronized(30_000_000)
+    assert pair is not None
+    diagnostics = sync.diagnostics()
+    assert diagnostics["dropped_overflow"]["front"] == 1
+    assert diagnostics["ignored_out_of_order"]["front"] == 1
+    assert diagnostics["paired_sets"] == 1
+
+    sync.push(packet("front", 40, 4))
+    sync.push(packet("side", 40, 2))
+    assert sync.pop_synchronized(200_000_000) is None
+    assert sync.diagnostics()["dropped_stale"]["front"] == 1
