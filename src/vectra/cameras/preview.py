@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import ssl
+from http.client import HTTPSConnection
 from threading import Event
 from time import monotonic_ns
+from urllib.parse import unquote, urlsplit
 
 import cv2
+import numpy as np
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
+
+from vectra.cameras.network import normalize_sha256_fingerprint
 
 
 class CameraPreviewWorker(QThread):
@@ -23,6 +31,7 @@ class CameraPreviewWorker(QThread):
         source: int | str,
         parent=None,
         *,
+        sha256_fingerprint: str | None = None,
         reconnect: bool | None = None,
         retry_initial_seconds: float = 1.0,
         retry_max_seconds: float = 15.0,
@@ -33,6 +42,7 @@ class CameraPreviewWorker(QThread):
         self.source = source
         self.camera_id = str(source)
         self.display_name = "network stream" if isinstance(source, str) else f"camera {source + 1}"
+        self.sha256_fingerprint = normalize_sha256_fingerprint(sha256_fingerprint)
         self.reconnect = isinstance(source, str) if reconnect is None else reconnect
         self.retry_initial_seconds = max(0.1, retry_initial_seconds)
         self.retry_max_seconds = max(self.retry_initial_seconds, retry_max_seconds)
@@ -50,11 +60,19 @@ class CameraPreviewWorker(QThread):
             try:
                 return cv2.VideoCapture(self.source, cv2.CAP_FFMPEG, params)
             except (TypeError, cv2.error):
-                # Some OpenCV builds/backends do not expose FFmpeg timeout params.
                 pass
         return cv2.VideoCapture(self.source, cv2.CAP_ANY)
 
     def run(self) -> None:
+        if (
+            isinstance(self.source, str)
+            and self.source.lower().startswith("https://")
+            and self.sha256_fingerprint
+        ):
+            self._run_pinned_https_mjpeg()
+            self.connection_changed.emit("Stopped")
+            return
+
         delay = self.retry_initial_seconds
         while self._running.is_set():
             capture = self._open_capture()
@@ -75,15 +93,7 @@ class CameraPreviewWorker(QThread):
                     if not ok:
                         failed = True
                         break
-                    timestamp_ns = monotonic_ns()
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    height, width, channels = rgb.shape
-                    image = QImage(
-                        rgb.data, width, height, channels * width,
-                        QImage.Format.Format_RGB888,
-                    ).copy()
-                    self.frame_ready.emit(image)
-                    self.frame_timestamped.emit(self.camera_id, timestamp_ns)
+                    self._emit_frame(frame)
                     self.msleep(1)
 
                 if not self._running.is_set():
@@ -99,13 +109,114 @@ class CameraPreviewWorker(QThread):
                 capture.release()
         self.connection_changed.emit("Stopped")
 
+    def _run_pinned_https_mjpeg(self) -> None:
+        """Read an HTTPS MJPEG stream only after its leaf certificate matches the pin."""
+        delay = self.retry_initial_seconds
+        while self._running.is_set():
+            connection: HTTPSConnection | None = None
+            try:
+                parsed = urlsplit(self.source)
+                host = parsed.hostname
+                if not host:
+                    raise ValueError("Invalid HTTPS camera hostname.")
+                port = parsed.port or 443
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                # The explicit SHA-256 pin is the trust anchor for self-signed cameras.
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+                connection = HTTPSConnection(
+                    host, port, timeout=max(self.open_timeout_ms, self.read_timeout_ms) / 1000,
+                    context=context,
+                )
+                path = parsed.path or "/"
+                if parsed.query:
+                    path += "?" + parsed.query
+                headers = {"Accept": "multipart/x-mixed-replace,image/jpeg"}
+                if parsed.username is not None:
+                    credentials = f"{unquote(parsed.username)}:{unquote(parsed.password or '')}"
+                    headers["Authorization"] = "Basic " + base64.b64encode(
+                        credentials.encode("utf-8")
+                    ).decode("ascii")
+                connection.request("GET", path, headers=headers)
+                response = connection.getresponse()
+                if response.status != 200:
+                    raise RuntimeError(f"Camera returned HTTP {response.status}.")
+                certificate = connection.sock.getpeercert(binary_form=True) if connection.sock else None
+                if not certificate:
+                    raise RuntimeError("Could not read the HTTPS camera certificate.")
+                actual = hashlib.sha256(certificate).hexdigest()
+                if actual != self.sha256_fingerprint:
+                    raise RuntimeError(
+                        "HTTPS certificate SHA-256 does not match the approved fingerprint. "
+                        f"Received: {actual}"
+                    )
+                content_type = response.getheader("Content-Type", "")
+                if "multipart/" not in content_type.lower():
+                    raise RuntimeError("HTTPS source is not an MJPEG multipart stream.")
+                self.connection_changed.emit("Connected · SHA-256 verified")
+                delay = self.retry_initial_seconds
+                boundary = self._multipart_boundary(content_type)
+                while self._running.is_set():
+                    line = response.readline()
+                    if not line:
+                        raise RuntimeError("HTTPS MJPEG stream ended.")
+                    if boundary not in line.strip():
+                        continue
+                    part_headers: dict[str, str] = {}
+                    while True:
+                        header_line = response.readline()
+                        if not header_line or header_line in (b"\r\n", b"\n"):
+                            break
+                        key, separator, value = header_line.decode("latin-1").partition(":")
+                        if separator:
+                            part_headers[key.strip().lower()] = value.strip()
+                    length = int(part_headers.get("content-length", "0"))
+                    if length <= 0 or length > 20_000_000:
+                        raise RuntimeError("MJPEG frame has a missing or invalid Content-Length.")
+                    payload = response.read(length)
+                    if len(payload) != length:
+                        raise RuntimeError("Incomplete JPEG frame received.")
+                    frame = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if frame is not None:
+                        self._emit_frame(frame)
+            except Exception as error:
+                if not self._running.is_set():
+                    break
+                self.connection_changed.emit("Reconnecting")
+                self.error_occurred.emit(f"HTTPS camera: {error}")
+                if not self.reconnect or self._running.wait(delay):
+                    break
+                delay = min(delay * 2, self.retry_max_seconds)
+            finally:
+                if connection is not None:
+                    connection.close()
+
+    @staticmethod
+    def _multipart_boundary(content_type: str) -> bytes:
+        for parameter in content_type.split(";")[1:]:
+            key, separator, value = parameter.strip().partition("=")
+            if separator and key.lower() == "boundary":
+                boundary = value.strip().strip('"').encode("latin-1")
+                return boundary if boundary.startswith(b"--") else b"--" + boundary
+        raise RuntimeError("MJPEG response did not provide a multipart boundary.")
+
+    def _emit_frame(self, frame) -> None:
+        timestamp_ns = monotonic_ns()
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        height, width, channels = rgb.shape
+        image = QImage(
+            rgb.data, width, height, channels * width,
+            QImage.Format.Format_RGB888,
+        ).copy()
+        self.frame_ready.emit(image)
+        self.frame_timestamped.emit(self.camera_id, timestamp_ns)
+
     def _retry(self, message: str, delay: float) -> bool:
         self.error_occurred.emit(f"{self.display_name.capitalize()}: {message}")
-        # Event.wait is interruptible: stop() wakes the worker immediately.
         return not self._running.wait(delay)
 
     def stop(self) -> None:
-        """Request shutdown; FFmpeg read timeout bounds network read blocking."""
+        """Request shutdown; network read timeout bounds blocking reads."""
         self._running.clear()
         if self.isRunning():
             self.wait(self.open_timeout_ms + self.read_timeout_ms + 1500)
