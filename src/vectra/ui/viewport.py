@@ -35,7 +35,7 @@ class SkeletonViewport(QWidget):
         painter.drawLine(int(w*.5),int(h*.08),int(w*.5),int(h*.92))
         painter.drawText(14,22,"WORLD SPACE  ·  LIVE SKELETON")
         if not self.joints:
-            painter.setPen(QColor("#8993a4")); painter.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,"Start Demo Tracking to preview the full-body pipeline")
+            painter.setPen(QColor("#8993a4")); painter.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,"Waiting for reconstructed 3D joints")
             return
         values=list(self.joints.values())
         xs=[p[0] for p in values]; ys=[p[1] for p in values]
