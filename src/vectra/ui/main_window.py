@@ -1344,13 +1344,7 @@ class MainWindow(QMainWindow):
             target = config.config_dir / "directml_model.txt"
             value = str(self._directml_model_path)
         else:
-            QMessageBox.information(
-                self, "RTMPose setup",
-                "RTMPose is provided by MMPose and requires a compatible PyTorch, "
-                "MMCV and MMPose installation. Install it in this Python environment "
-                "using the official MMPose installation guide. The default RTMPose-M "
-                "COCO model is selected automatically."
-            )
+            QMessageBox.information(self, "Pose engine", "Select a supported pose engine.")
             return
         try:
             config.config_dir.mkdir(parents=True, exist_ok=True)
