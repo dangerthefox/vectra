@@ -1,0 +1,90 @@
+"""MediaPipe Tasks Pose Landmarker adapter normalized to COCO-17 pixels."""
+from __future__ import annotations
+
+from pathlib import Path
+import numpy as np
+
+from vectra.pose.estimator import PoseResult
+
+# COCO-17 joint order mapped to MediaPipe Pose's 33 landmark indices.
+MEDIAPIPE_TO_COCO17 = (0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28)
+
+
+class MediaPipePoseEstimator:
+    name = "MediaPipe Pose"
+
+    def __init__(self, model_path: str | Path, confidence_threshold: float = 0.25,
+                 max_people: int = 2) -> None:
+        self.model_path = Path(model_path).expanduser()
+        self.confidence_threshold = float(confidence_threshold)
+        self.max_people = int(max_people)
+        self._landmarker = None
+        self._mp = None
+
+    def load(self) -> None:
+        if not self.model_path.is_file():
+            raise RuntimeError(
+                "MediaPipe Pose Landmarker model is missing. Download the official "
+                "pose_landmarker_full.task asset and select it in Vectra. Expected: "
+                f"{self.model_path}"
+            )
+        try:
+            import mediapipe as mp
+        except ImportError as error:
+            raise RuntimeError(
+                "MediaPipe is not installed. Run: python -m pip install -e '.[mediapipe]'"
+            ) from error
+        from mediapipe.tasks import python
+        from mediapipe.tasks.python import vision
+
+        options = vision.PoseLandmarkerOptions(
+            base_options=python.BaseOptions(model_asset_path=str(self.model_path)),
+            running_mode=vision.RunningMode.IMAGE,
+            num_poses=self.max_people,
+            min_pose_detection_confidence=self.confidence_threshold,
+            min_pose_presence_confidence=self.confidence_threshold,
+            min_tracking_confidence=self.confidence_threshold,
+        )
+        self._mp = mp
+        self._landmarker = vision.PoseLandmarker.create_from_options(options)
+
+    def infer(self, frame: np.ndarray) -> list[PoseResult]:
+        if self._landmarker is None:
+            self.load()
+        if frame is None or frame.size == 0:
+            return []
+        if frame.ndim == 2:
+            frame = np.repeat(frame[:, :, None], 3, axis=2)
+        if frame.ndim != 3 or frame.shape[2] != 3:
+            raise ValueError("MediaPipe expects an 8-bit grayscale or BGR image.")
+        import cv2
+        rgb = cv2.cvtColor(np.ascontiguousarray(frame), cv2.COLOR_BGR2RGB)
+        image = self._mp.Image(
+            image_format=self._mp.ImageFormat.SRGB,
+            data=np.ascontiguousarray(rgb),
+        )
+        result = self._landmarker.detect(image)
+        height, width = frame.shape[:2]
+        detections = []
+        for person_id, landmarks in enumerate(result.pose_landmarks or []):
+            selected = [landmarks[index] for index in MEDIAPIPE_TO_COCO17]
+            points = np.array([
+                (point.x * width, point.y * height,
+                 min(float(point.visibility), float(point.presence)))
+                for point in selected
+            ], dtype=np.float32)
+            visible = points[:, 2] >= self.confidence_threshold
+            if not np.any(visible):
+                continue
+            xy = points[visible, :2]
+            bbox = (float(xy[:, 0].min()), float(xy[:, 1].min()),
+                    float(xy[:, 0].max()), float(xy[:, 1].max()))
+            detections.append(PoseResult(
+                points, float(points[visible, 2].mean()), person_id, bbox
+            ))
+        return detections
+
+    def close(self) -> None:
+        if self._landmarker is not None:
+            self._landmarker.close()
+            self._landmarker = None
