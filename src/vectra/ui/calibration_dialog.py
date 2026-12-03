@@ -1,4 +1,4 @@
-"""Interactive per-camera ChArUco intrinsic calibration dialog."""
+"""Interactive per-camera ArUco intrinsic calibration dialog."""
 from __future__ import annotations
 from pathlib import Path
 import re
@@ -17,7 +17,7 @@ from vectra.cameras.preview import CameraPreviewWorker
 
 
 class CalibrationWizardDialog(QDialog):
-    """Capture ChArUco board views from one live camera and save intrinsics."""
+    """Capture ArUco board views from one live camera and save intrinsics."""
     def __init__(self, source: int | str, camera_name: str, output_dir: Path,
                  parent=None, sha256_fingerprint: str | None = None,
                  preview_worker: CameraPreviewWorker | None = None):
@@ -39,10 +39,10 @@ class CalibrationWizardDialog(QDialog):
         self.connection_status=QLabel("Connecting to camera…")
         self.connection_status.setStyleSheet("color:#9aa7b8;font-weight:600;")
         layout.addWidget(self.connection_status)
-        self.status=QLabel("Place the entire board in view. Capture it from several positions and angles.")
+        self.status=QLabel("Place the entire ArUco GridBoard in view. Capture at least 5 different positions and angles.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.detection_status=QLabel("Board detection: waiting for frames")
+        self.detection_status=QLabel("ArUco detection: waiting for frames")
         self.detection_status.setStyleSheet("color:#aab2c0;")
         layout.addWidget(self.detection_status)
         self.progress=QProgressBar()
@@ -55,14 +55,14 @@ class CalibrationWizardDialog(QDialog):
         self.sample_details.setStyleSheet("color:#8793a3;")
         layout.addWidget(self.sample_details)
         actions=QHBoxLayout()
-        self.capture_button=QPushButton("Capture Board View")
+        self.capture_button=QPushButton("Capture ArUco Board View")
         self.capture_button.clicked.connect(self.capture_sample)
         actions.addWidget(self.capture_button)
         self.clear_button=QPushButton("Clear Captures")
         self.clear_button.setEnabled(False)
         self.clear_button.clicked.connect(self.clear_samples)
         actions.addWidget(self.clear_button)
-        board_button=QPushButton("Save Printable Board PNG")
+        board_button=QPushButton("Save Printable ArUco Board PNG")
         board_button.clicked.connect(self.save_board)
         actions.addWidget(board_button)
         self.solve_button=QPushButton("Solve & Save Intrinsics")
@@ -93,31 +93,14 @@ class CalibrationWizardDialog(QDialog):
             marker_corners, marker_ids, charuco_corners, charuco_ids = (
                 self.session.detect_frame(frame)
             )
-            corner_count = 0
-            if marker_ids is not None and len(marker_ids):
+            marker_count = 0 if marker_ids is None else len(marker_ids)
+            if marker_ids is not None and marker_count:
                 cv2.aruco.drawDetectedMarkers(overlay, marker_corners, marker_ids)
-            if charuco_corners is not None and charuco_ids is not None:
-                corners_array = np.asarray(charuco_corners).reshape(-1, 2)
-                ids_array = np.asarray(charuco_ids).reshape(-1)
-                # OpenCV 5.1 can return mismatched corner/id arrays from
-                # CharucoDetector; draw points ourselves instead of calling
-                # drawDetectedCornersCharuco(), which asserts on that mismatch.
-                if len(corners_array) == len(ids_array):
-                    corner_count = len(ids_array)
-                    for point, corner_id in zip(corners_array, ids_array, strict=True):
-                        x, y = np.rint(point).astype(int)
-                        cv2.circle(overlay, (int(x), int(y)), 5, (0, 220, 255), -1)
-                        cv2.putText(
-                            overlay, str(int(corner_id)), (int(x) + 6, int(y) - 6),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 255), 1,
-                            cv2.LINE_AA,
-                        )
-                else:
-                    corner_count = 0
+            corner_count = marker_count
             self._last_corner_count = corner_count
             height, width = overlay.shape[:2]
             self.detection_status.setText(
-                f"Board detection: {corner_count} ChArUco corners · "
+                f"ArUco detection: {corner_count} markers · "
                 f"{len(marker_ids) if marker_ids is not None else 0} ArUco markers · "
                 f"{width} × {height}"
             )
@@ -160,7 +143,7 @@ class CalibrationWizardDialog(QDialog):
             if count < 5 else f"Calibration views: {count} · ready to solve"
         )
         self.sample_details.setText(
-            f"{count} accepted views · Latest detection: {self._last_corner_count} corners · "
+            f"{count} accepted views · Latest detection: {self._last_corner_count} markers · "
             "Move the board between captures to cover different positions and angles."
         )
         self.solve_button.setEnabled(count >= 5)
@@ -186,7 +169,7 @@ class CalibrationWizardDialog(QDialog):
             return
         if self._last_corner_count < self.session.minimum_corners:
             self.status.setText(
-                f"Only {self._last_corner_count} corners detected. "
+                f"Only {self._last_corner_count} markers detected. "
                 f"At least {self.session.minimum_corners} are needed for a useful view."
             )
             return
@@ -198,7 +181,7 @@ class CalibrationWizardDialog(QDialog):
         if count:
             self._refresh_sample_progress()
             self.status.setText(
-                f"View captured with {count} ChArUco corners. "
+                f"View captured with {count} ArUco markers. "
                 "Change the board position or angle before the next capture."
             )
         else:
@@ -206,7 +189,7 @@ class CalibrationWizardDialog(QDialog):
 
     def save_board(self) -> None:
         selected, _ = QFileDialog.getSaveFileName(
-            self, "Save ChArUco Board", str(self.output_dir / "charuco_board.png"),
+            self, "Save ArUco Board", str(self.output_dir / "aruco_gridboard.png"),
             "PNG image (*.png);;All files (*.*)"
         )
         if not selected:
