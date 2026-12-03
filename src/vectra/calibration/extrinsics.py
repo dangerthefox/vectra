@@ -143,10 +143,21 @@ def average_relative_extrinsics(
         keep = (translation_distances <= translation_limit) & (rotation_angles <= angle_limit)
 
         if int(keep.sum()) < minimum_samples:
+            translation_ok = int((translation_distances <= translation_limit).sum())
+            rotation_ok = int((rotation_angles <= angle_limit).sum())
             raise ValueError(
                 f"Camera {camera_id} calibration poses are inconsistent: "
-                f"only {int(keep.sum())}/{len(samples)} samples agree. "
-                "Check marker visibility, camera stability and synchronized captures."
+                f"only {int(keep.sum())}/{len(samples)} samples agree "
+                f"(need {minimum_samples}). "
+                f"Translation within limit: {translation_ok}/{len(samples)} "
+                f"(limit {translation_limit:.3f} m; observed range "
+                f"{float(translation_distances.min()):.3f}–{float(translation_distances.max()):.3f} m). "
+                f"Rotation within limit: {rotation_ok}/{len(samples)} "
+                f"(limit {np.rad2deg(angle_limit):.1f}°; observed range "
+                f"{float(np.rad2deg(rotation_angles).min()):.1f}–"
+                f"{float(np.rad2deg(rotation_angles).max()):.1f}°). "
+                "Check full marker visibility in both previews, keep phones rigidly fixed, "
+                "and capture only when the displayed pair skew is within limit."
             )
 
         kept_rotations = rotations[keep]
