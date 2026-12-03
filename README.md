@@ -34,19 +34,20 @@ Install optional YOLO pose inference when ready:
 ## Current workspace
 
 - Project explorer and workspace navigation
-- Camera workspace with local USB/UVC discovery, RTSP/RTSPS and HTTP(S) network stream previews
+- Camera workspace with local USB/UVC discovery and RTSP/RTSPS/HTTP/HTTPS network stream previews
 - ChArUco board configuration, observation collection, and intrinsic calibration solver
-- Printable ChArUco board image generation\n- Versioned JSON persistence for per-camera intrinsic calibration profiles
+- Printable ChArUco board image generation
+- Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Central 3D viewport foundation
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
 - Structured logging and initial automated tests
 
-Local camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed. Use **Add Network Camera** to enter an RTSP, RTSPS, HTTP, or HTTPS stream URL; network streams use the same background preview worker and can be stopped independently. Stream URLs are kept in the current workspace only and are not yet saved into project files. Multi-camera timestamp synchronization, reconnect handling, and detachable windows remain future camera milestones.
+Local camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed. Use **Add Network Camera** to name and save a direct RTSP, RTSPS, HTTP, or HTTPS stream URL; saved profiles reload on later launches. Network feeds retry after failures with an interruptible exponential backoff (1–15 seconds). OpenCV FFmpeg builds are used with network open/read timeouts when available; actual HTTPS/TLS support depends on the installed OpenCV video backend and the camera server certificate.\n\nThe camera sync monitor compares monotonic frame-arrival timestamps and reports inter-feed skew for active previews. This is a timing diagnostic, not genlock or hardware clock synchronization; camera exposure times and network transport latency are not corrected. Profiles are stored in the per-user Vectra configuration directory (`network_cameras.json`). URLs containing usernames or passwords are therefore stored locally in that file; use dedicated low-privilege camera credentials and protect your Windows user account. Encrypted credential storage is a follow-up security improvement.
 
 ## Planned subsystems
 
-1. Camera capture, synchronization, reconnection, and pop-out views
+1. Hardware-grade camera synchronization and detachable preview windows
 2. Guided ChArUco calibration UI and synchronized multi-camera extrinsics
 3. Per-camera 2D pose inference and person selection
 4. Confidence-weighted multi-view triangulation and 3D skeleton solving
