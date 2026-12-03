@@ -27,6 +27,8 @@ Launch the studio:
     vectra
     # or: python -m vectra
 
+On startup, Vectra displays its branded 10-second splash screen. The first launch then opens Configure Vectra so you can choose recordings, exports, calibration and model folders. These paths are saved in the per-user settings file and can be changed later from Project Explorer → Configure Storage Paths.
+
 Install optional YOLO pose inference for live multi-camera tracking:
 
     python -m pip install -e ".[pose]"
