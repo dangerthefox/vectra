@@ -22,7 +22,10 @@ from PySide6.QtWidgets import (
 from loguru import logger
 
 from vectra.cameras.manager import CameraManager
+from vectra.cameras.network import NetworkCameraProfile, NetworkCameraStore
 from vectra.cameras.preview import CameraPreviewWorker
+from vectra.cameras.sync import MultiCameraSynchronizer
+from vectra.config import config
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -57,8 +60,20 @@ class MainWindow(QMainWindow):
         self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
         self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
         self._camera_layout: QVBoxLayout | None = None
+        self.network_store = NetworkCameraStore(config.config_dir / "network_cameras.json")
+        self.synchronizer = MultiCameraSynchronizer()
+        try:
+            self._network_profiles = self.network_store.load()
+        except ValueError as error:
+            logger.exception("Could not load saved network cameras")
+            self._network_profiles = []
+            QMessageBox.warning(self, "Saved cameras could not be loaded", str(error))
         self._camera_empty: QLabel | None = None
         self._build_workspace()
+        for profile in self._network_profiles:
+            self._add_camera_card(
+                f"network:{profile.id}", profile.url, profile.name, "Saved network camera"
+            )
         self.statusBar().showMessage("Ready · No tracking session active")
 
     def _build_workspace(self) -> None:
@@ -238,33 +253,34 @@ class MainWindow(QMainWindow):
         self._camera_empty = None
 
     def _add_network_camera(self) -> None:
-        """Add an RTSP or HTTP(S) camera stream by URL."""
+        """Save an RTSP(S) or HTTP(S) stream profile for future sessions."""
+        name, accepted = QInputDialog.getText(self, "Add Network Camera", "Camera name:")
+        if not accepted:
+            return
         url, accepted = QInputDialog.getText(
-            self,
-            "Add Network Camera",
-            "Camera stream URL (RTSP / HTTP / HTTPS):",
+            self, "Add Network Camera", "Direct stream URL (RTSP(S) / HTTP(S)):"
         )
         if not accepted:
             return
-        url = url.strip()
-        parsed = urlparse(url)
-        supported_schemes = {"rtsp", "rtsps", "http", "https"}
-        if parsed.scheme.lower() not in supported_schemes or not parsed.netloc:
-            QMessageBox.warning(
-                self, "Invalid stream URL",
-                "Enter a complete RTSP, RTSP-over-TLS, HTTP, or HTTPS URL.",
-            )
+        try:
+            profile = NetworkCameraProfile.create(name, url)
+        except ValueError as error:
+            QMessageBox.warning(self, "Invalid camera", str(error))
             return
-        source_id = f"network:{url}"
-        if source_id in self._camera_cards:
-            self.statusBar().showMessage("That network camera is already in the list")
+        if any(item.url == profile.url for item in self._network_profiles):
+            self.statusBar().showMessage("That network camera is already saved")
+            return
+        self._network_profiles.append(profile)
+        try:
+            self.network_store.save(self._network_profiles)
+        except OSError as error:
+            self._network_profiles.pop()
+            QMessageBox.critical(self, "Could not save camera", str(error))
             return
         self._add_camera_card(
-            source_id,
-            url,
-            f"Network Camera · {parsed.hostname or 'Stream'}",
-            "Network",
+            f"network:{profile.id}", profile.url, profile.name, "Saved network camera"
         )
+        self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
     def _add_camera_card(
         self, key: int | str, source: int | str, name_text: str, device_text: str
@@ -308,12 +324,7 @@ class MainWindow(QMainWindow):
         self._camera_layout.addStretch(1)
 
     def _scan_cameras(self) -> None:
-        saved_network_sources = [
-            key.removeprefix("network:")
-            for key in self._camera_cards
-            if isinstance(key, str) and key.startswith("network:")
-        ]
-        for index in tuple(self._preview_workers):
+         for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self.statusBar().showMessage("Scanning local camera devices…")
         try:
@@ -335,13 +346,9 @@ class MainWindow(QMainWindow):
             self._add_camera_card(
                 device.index, device.index, device.name, f"Device {device.index}"
             )
-        for url in saved_network_sources:
-            parsed = urlparse(url)
+        for profile in self._network_profiles:
             self._add_camera_card(
-                f"network:{url}",
-                url,
-                f"Network Camera · {parsed.hostname or 'Stream'}",
-                "Network",
+                f"network:{profile.id}", profile.url, profile.name, "Saved network camera"
             )
         self.statusBar().showMessage(
             f"Camera scan complete · {len(devices)} usable device(s) found"
@@ -361,6 +368,7 @@ class MainWindow(QMainWindow):
         worker.frame_ready.connect(
             lambda image, target=preview: self._show_frame(target, image)
         )
+        worker.frame_timestamped.connect(self._on_camera_timestamp)
         worker.error_occurred.connect(
             lambda message, target=preview: self._preview_error(target, message)
         )
@@ -371,7 +379,9 @@ class MainWindow(QMainWindow):
         preview.setText("Connecting…")
         toggle.setText("Stop Preview")
         worker.start()
-        self.statusBar().showMessage(f"Starting preview · {source}")
+        self.statusBar().showMessage(
+            f"Starting preview · {'network camera' if isinstance(source, str) else f'camera {source + 1}'}"
+        )
 
     @staticmethod
     def _show_frame(target: QLabel, image) -> None:
@@ -388,8 +398,17 @@ class MainWindow(QMainWindow):
         target.setPixmap(QPixmap())
         target.setText(message)
 
+    def _on_camera_timestamp(self, camera_id: str, timestamp_ns: int) -> None:
+        snapshot = self.synchronizer.update(camera_id, timestamp_ns)
+        if snapshot.camera_count >= 2 and snapshot.skew_ms is not None:
+            self.statusBar().showMessage(
+                f"Camera sync monitor · {snapshot.camera_count} feeds · "
+                f"{snapshot.skew_ms:.1f} ms inter-frame skew"
+            )
+
     def _preview_finished(self, source: int | str) -> None:
         self._preview_workers.pop(source, None)
+        self.synchronizer.remove(str(source))
         card_key = source if isinstance(source, int) else f"network:{source}"
         card_data = self._camera_cards.get(card_key)
         if card_data is not None:
@@ -401,6 +420,7 @@ class MainWindow(QMainWindow):
         if worker is not None:
             worker.stop()
             self._preview_workers.pop(source, None)
+        self.synchronizer.remove(str(source))
         card_key = source if isinstance(source, int) else f"network:{source}"
         card_data = self._camera_cards.get(card_key)
         if card_data is not None:
