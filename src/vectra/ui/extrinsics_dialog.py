@@ -222,7 +222,7 @@ class ExtrinsicsWizardDialog(QDialog):
         reference = self.cameras[0][0]
         try:
             poses, diagnostics = average_relative_extrinsics(
-                self.pose_samples, reference, minimum_samples=self.MINIMUM_CAPTURES,
+                self.pose_samples, reference, minimum_samples=6,
             )
             camera_profiles = {
                 camera_id: CameraCalibration(
