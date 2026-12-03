@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 import cv2
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
@@ -96,10 +97,23 @@ class CalibrationWizardDialog(QDialog):
             if marker_ids is not None and len(marker_ids):
                 cv2.aruco.drawDetectedMarkers(overlay, marker_corners, marker_ids)
             if charuco_corners is not None and charuco_ids is not None:
-                corner_count = len(charuco_ids)
-                cv2.aruco.drawDetectedCornersCharuco(
-                    overlay, charuco_corners, charuco_ids
-                )
+                corners_array = np.asarray(charuco_corners).reshape(-1, 2)
+                ids_array = np.asarray(charuco_ids).reshape(-1)
+                # OpenCV 5.1 can return mismatched corner/id arrays from
+                # CharucoDetector; draw points ourselves instead of calling
+                # drawDetectedCornersCharuco(), which asserts on that mismatch.
+                if len(corners_array) == len(ids_array):
+                    corner_count = len(ids_array)
+                    for point, corner_id in zip(corners_array, ids_array, strict=True):
+                        x, y = np.rint(point).astype(int)
+                        cv2.circle(overlay, (int(x), int(y)), 5, (0, 220, 255), -1)
+                        cv2.putText(
+                            overlay, str(int(corner_id)), (int(x) + 6, int(y) - 6),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 255), 1,
+                            cv2.LINE_AA,
+                        )
+                else:
+                    corner_count = 0
             self._last_corner_count = corner_count
             height, width = overlay.shape[:2]
             self.detection_status.setText(
