@@ -116,7 +116,7 @@ class CameraIntrinsics:
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_suffix(destination.suffix + ".tmp")
         temporary.write_text(
-            json.dumps(self.to_dict(), indent=2) + "\\n", encoding="utf-8"
+            json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8"
         )
         temporary.replace(destination)
         return destination
