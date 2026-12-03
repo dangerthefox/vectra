@@ -12,6 +12,7 @@ POSE_ENGINES = {
     "directml": "YOLO Pose (ONNX / DirectML)",
 }
 
+
 def create_pose_estimator(
     engine_id: str,
     *,
