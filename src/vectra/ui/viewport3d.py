@@ -50,22 +50,28 @@ class GLSkeletonViewport(GLViewWidget):
         self._bones.setData(pos=np.asarray(line_points,dtype=float).reshape(-1,3))
         points=np.asarray(list(positions.values()),dtype=float).reshape(-1,3)
         self._points.setData(pos=points)
-        if points.size:
-            # Calibration world coordinates are not guaranteed to be near the
-            # viewport's startup origin. Reframe around each live skeleton so
-            # valid triangulated points cannot sit outside the initial camera view.
-            low = points.min(axis=0)
-            high = points.max(axis=0)
-            center = (low + high) / 2.0
-            self.opts["center"] = QVector3D(
-                float(center[0]), float(center[1]), float(center[2])
-            )
-            span = float(np.max(high - low))
-            self.setCameraPosition(
-                pos=QVector3D(float(center[0]), float(center[1]), float(center[2])),
-                distance=max(2.0, span * 3.2),
-            )
-            self._has_framed_skeleton = True
+        if points.size and not self._has_framed_skeleton:
+            # Frame once on the first valid pose. Reframing every inference frame
+            # makes the camera chase detector noise and appear to flicker or jump.
+            self.frame_skeleton(points)
+
+    def frame_skeleton(self, points: np.ndarray | None = None) -> None:
+        """Explicitly frame the current skeleton without moving on every update."""
+        if points is None:
+            points = self._points.pos
+        points = np.asarray(points, dtype=float).reshape(-1, 3)
+        if not points.size:
+            return
+        low = points.min(axis=0)
+        high = points.max(axis=0)
+        center = (low + high) / 2.0
+        self.opts["center"] = QVector3D(float(center[0]), float(center[1]), float(center[2]))
+        span = float(np.max(high - low))
+        self.setCameraPosition(
+            pos=QVector3D(float(center[0]), float(center[1]), float(center[2])),
+            distance=max(2.0, span * 3.2),
+        )
+        self._has_framed_skeleton = True
 
 
 def create_viewport(parent=None):
