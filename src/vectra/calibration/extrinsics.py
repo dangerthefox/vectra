@@ -143,11 +143,16 @@ def average_relative_extrinsics(
         result[camera_id] = BoardPose(averaged_rotation, averaged_translation)
 
         final_translation_error = np.linalg.norm(translations[keep] - averaged_translation, axis=1)
+        final_relative = np.einsum("nij,jk->nik", kept_rotations, averaged_rotation.T)
+        final_cos_angles = np.clip(
+            (np.trace(final_relative, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0
+        )
+        final_rotation_error = np.arccos(final_cos_angles)
         diagnostics[camera_id] = {
             "samples_used": float(keep.sum()),
             "samples_rejected": float(len(samples) - keep.sum()),
             "translation_spread_m": float(np.sqrt(np.mean(final_translation_error ** 2))),
-            "rotation_spread_deg": float(np.rad2deg(np.sqrt(np.mean(rotation_angles[keep] ** 2)))),
+            "rotation_spread_deg": float(np.rad2deg(np.sqrt(np.mean(final_rotation_error ** 2)))),
         }
 
     result[reference_camera] = BoardPose(np.eye(3), np.zeros(3))
