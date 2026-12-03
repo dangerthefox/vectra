@@ -24,7 +24,7 @@ class CameraPreviewWorker(QThread):
 
     frame_ready = Signal(QImage)
     raw_frame_ready = Signal(object)
-    frame_timestamped = Signal(str, int)
+    frame_timestamped = Signal(str, object)
     error_occurred = Signal(str)
     connection_changed = Signal(str)
 
