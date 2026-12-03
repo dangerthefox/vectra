@@ -3,11 +3,15 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QInputDialog,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -57,6 +61,8 @@ class MainWindow(QMainWindow):
         self.camera_manager = CameraManager()
         self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
         self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
+        self._network_by_url = {profile.url: profile for profile in self._network_profiles}
+        self.project_camera_list: QListWidget | None = None
         self._camera_layout: QVBoxLayout | None = None
         self.network_store = NetworkCameraStore(config.config_dir / "network_cameras.json")
         self.synchronizer = MultiCameraSynchronizer()
@@ -109,21 +115,11 @@ class MainWindow(QMainWindow):
         panel, layout = make_panel("Project Explorer")
         layout.addWidget(muted("PROJECT"))
         layout.addWidget(QLabel("Untitled Session"))
-        tree = QListWidget()
-        tree.addItems(
-            [
-                "▾  Cameras",
-                "    Camera 1",
-                "    Camera 2",
-                "▾  Calibration",
-                "    Room Profile",
-                "▾  Recordings",
-                "    Takes",
-                "▾  Presets",
-                "    Default FBT",
-            ]
-        )
-        layout.addWidget(tree, 1)
+        self.project_camera_list = QListWidget()
+        self.project_camera_list.setObjectName("ProjectCameraList")
+        self.project_camera_list.addItem("Cameras · none connected")
+        self.project_camera_list.itemDoubleClicked.connect(self._project_camera_activated)
+        layout.addWidget(self.project_camera_list, 1)
         export_button = QPushButton("Open Exports Folder")
         export_button.setEnabled(False)
         export_button.setToolTip(
@@ -249,19 +245,43 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
         self._camera_cards.clear()
         self._camera_empty = None
+        self._refresh_project_camera_list()
 
     def _add_network_camera(self) -> None:
-        """Save an RTSP(S) or HTTP(S) stream profile for future sessions."""
-        name, accepted = QInputDialog.getText(self, "Add Network Camera", "Camera name:")
-        if not accepted:
-            return
-        url, accepted = QInputDialog.getText(
-            self, "Add Network Camera", "Direct stream URL (RTSP(S) / HTTP(S)):"
+        """Collect a network camera's name, stream URL, and optional TLS pin together."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Add Network Camera")
+        dialog.setMinimumWidth(520)
+        form = QFormLayout(dialog)
+        name_edit = QLineEdit()
+        name_edit.setPlaceholderText("e.g. Front camera")
+        url_edit = QLineEdit()
+        url_edit.setPlaceholderText("https://camera.local/mjpeg")
+        fingerprint_edit = QLineEdit()
+        fingerprint_edit.setPlaceholderText("64 hex characters (colons accepted)")
+        fingerprint_edit.setToolTip(
+            "SHA-256 fingerprint of the HTTPS server certificate. Required for pinned HTTPS MJPEG."
         )
-        if not accepted:
+        form.addRow("Camera name", name_edit)
+        form.addRow("Stream URL", url_edit)
+        form.addRow("Certificate SHA-256", fingerprint_edit)
+        hint = muted(
+            "For HTTPS MJPEG, enter the camera certificate fingerprint. "
+            "Vectra verifies it before accepting any preview frames."
+        )
+        form.addRow(hint)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            profile = NetworkCameraProfile.create(name, url)
+            profile = NetworkCameraProfile.create(
+                name_edit.text(), url_edit.text(), fingerprint_edit.text()
+            )
         except ValueError as error:
             QMessageBox.warning(self, "Invalid camera", str(error))
             return
@@ -275,10 +295,37 @@ class MainWindow(QMainWindow):
             self._network_profiles.pop()
             QMessageBox.critical(self, "Could not save camera", str(error))
             return
+        self._network_by_url[profile.url] = profile
         self._add_camera_card(
             f"network:{profile.url}", profile.url, profile.name, "Saved network camera"
         )
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
+
+    def _project_camera_activated(self, item) -> None:
+        source = item.data(Qt.ItemDataRole.UserRole)
+        if source is not None:
+            self._toggle_preview(source)
+
+    def _refresh_project_camera_list(self) -> None:
+        if self.project_camera_list is None:
+            return
+        self.project_camera_list.clear()
+        if not self._camera_cards:
+            self.project_camera_list.addItem("No cameras · scan or add one")
+            return
+        from PySide6.QtWidgets import QListWidgetItem
+        for key in self._camera_cards:
+            if isinstance(key, int):
+                title = f"USB Camera {key + 1}"
+                source = key
+            else:
+                source = str(key).removeprefix("network:")
+                profile = self._network_by_url.get(source)
+                title = profile.name if profile else "Network Camera"
+            item = QListWidgetItem(title)
+            item.setData(Qt.ItemDataRole.UserRole, source)
+            item.setToolTip("Double-click to start or stop its preview")
+            self.project_camera_list.addItem(item)
 
     def _add_camera_card(
         self, key: int | str, source: int | str, name_text: str, device_text: str
@@ -320,6 +367,7 @@ class MainWindow(QMainWindow):
         self._camera_layout.addWidget(card)
         self._camera_cards[key] = (card, preview, toggle)
         self._camera_layout.addStretch(1)
+        self._refresh_project_camera_list()
 
     def _scan_cameras(self) -> None:
         for index in tuple(self._preview_workers):
@@ -363,7 +411,11 @@ class MainWindow(QMainWindow):
         if card_data is None:
             return
         _card, preview, toggle = card_data
-        worker = CameraPreviewWorker(source, self)
+        profile = self._network_by_url.get(source) if isinstance(source, str) else None
+        worker = CameraPreviewWorker(
+            source, self,
+            sha256_fingerprint=profile.sha256_fingerprint if profile else None,
+        )
         worker.frame_ready.connect(
             lambda image, target=preview: self._show_frame(target, image)
         )
