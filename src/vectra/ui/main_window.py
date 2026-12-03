@@ -397,6 +397,9 @@ class MainWindow(QMainWindow):
         self.start_button.clicked.connect(self._toggle_live_pose)
         self.live_pose_button = self.start_button
         layout.addWidget(self.start_button)
+        monitor_button = QPushButton("Open Live Tracking Monitor")
+        monitor_button.clicked.connect(self._show_tracking_monitor)
+        layout.addWidget(monitor_button)
         self.record_button = QPushButton("●  Record Take")
         self.record_button.setCheckable(True)
         self.record_button.toggled.connect(self._toggle_recording)
