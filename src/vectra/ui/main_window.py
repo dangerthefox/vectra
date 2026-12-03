@@ -113,6 +113,8 @@ class MainWindow(QMainWindow):
         self._filter_active = False
         self._camera_connection_states: dict[int | str, str] = {}
         self._last_live_trackers = {}
+        self._last_pose_update_time: float | None = None
+        self._live_pose_fps = 0.0
         saved_openpose_root = config.config_dir / "openpose_root.txt"
         configured_openpose_root = os.environ.get("OPENPOSE_ROOT")
         if configured_openpose_root:
@@ -303,6 +305,8 @@ class MainWindow(QMainWindow):
         toolbar = QHBoxLayout()
         toolbar.addWidget(muted("WORLD SPACE  ·  METERS"))
         toolbar.addStretch(1)
+        self.tracking_metrics_label = muted("FPS: — · inference: — ms · camera skew: — ms")
+        toolbar.addWidget(self.tracking_metrics_label)
         toolbar.addWidget(QLabel("Perspective"))
         layout.addLayout(toolbar)
 
@@ -654,6 +658,16 @@ class MainWindow(QMainWindow):
     def _on_live_pose(self, result: dict) -> None:
         joints = result.get("fbt", {})
         selected = result.get("selected_people", {})
+        now = time.monotonic()
+        if self._last_pose_update_time is not None:
+            delta = now - self._last_pose_update_time
+            if delta > 0:
+                instantaneous_fps = 1.0 / delta
+                self._live_pose_fps = (
+                    instantaneous_fps if self._live_pose_fps <= 0
+                    else self._live_pose_fps * 0.8 + instantaneous_fps * 0.2
+                )
+        self._last_pose_update_time = now
         self._last_live_trackers = joints
         self._tracking_state = "Tracking" if joints else "Detecting / reconstructing"
         self._refresh_inspector()
@@ -663,12 +677,21 @@ class MainWindow(QMainWindow):
         joint_details = result.get("joint_diagnostics", {})
         rejection_counts = result.get("rejection_counts", {})
         thresholds = result.get("tracking_thresholds", {})
+        sync = result.get("synchronization_diagnostics", {})
+        inference_ms = result.get("worker_inference_ms", result.get("inference_ms", 0.0))
+        skew_ms = result.get("camera_frame_skew_ms", 0.0)
+        self.tracking_metrics_label.setText(
+            f"FPS: {self._live_pose_fps:.1f} · inference: {inference_ms:.1f} ms · "
+            f"camera skew: {skew_ms:.1f} ms"
+        )
         lines = [
             f"POSE ENGINE: {result.get('pose_engine', POSE_ENGINES[self._selected_pose_engine])} · "
             f"{result.get('inference_provider', 'provider unknown')} · "
             f"{result.get('inference_ms', 0.0):.1f} ms inference",
-            f"CAMERAS: {len(selected)} detected / 2 required",
+            f"CAMERAS WITH PERSON DETECTIONS: {len(selected)} / {len(camera_details)}",
             f"Selected detector IDs: {selected or 'none'}",
+            f"Frame-pair skew: {skew_ms:.2f} ms · processed sets: {result.get('processed_sets', 0)}",
+            f"Synchronizer: pairs={sync.get('paired_sets', 0)} · skew drops={sync.get('dropped_skew', 0)}",
             f"3D COCO joints: {len(reconstructed)} / 17",
             f"Usable FBT trackers: {len(joints)}",
             f"Thresholds: confidence >= {thresholds.get('min_confidence', 0.2):.2f} · "
@@ -676,9 +699,12 @@ class MainWindow(QMainWindow):
         ]
         for camera_id, detail in camera_details.items():
             lines.append(
-                f"\n{camera_id}: person {detail.get('person_id')} "
-                f"(detector confidence {detail.get('person_confidence')}) · "
-                f"frame {detail.get('frame_size')}"
+                f"\n{camera_id}: {detail.get('status', 'unknown')} · "
+                f"detections={detail.get('detection_count', 0)} · "
+                f"person={detail.get('person_id', 'none')} "
+                f"(confidence {detail.get('person_confidence', '—')}) · "
+                f"frame={detail.get('frame_size', 'unknown')} · "
+                f"epipolar={detail.get('association_epipolar_error_px', '—')}px"
             )
         if residuals:
             mean_error = sum(float(value) for value in residuals.values()) / len(residuals)
@@ -763,6 +789,7 @@ class MainWindow(QMainWindow):
     def _live_pose_finished(self) -> None:
         self._disconnect_tracking_packet_sources()
         if self._pose_worker is not None and not self._pose_worker.isRunning():
+            self._pose_worker.wait()
             self._pose_worker = None
             self._tracking_state = "Idle"
             self._pose_model_loaded = False
