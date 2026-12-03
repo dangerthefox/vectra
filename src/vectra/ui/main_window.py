@@ -383,7 +383,7 @@ class MainWindow(QMainWindow):
         if self._tracking_monitor_status is not None:
             self._tracking_monitor_status.setText(message)
         if self._tracking_monitor_details is not None:
-            self._tracking_monitor_details.append(message)
+            self._tracking_monitor_details.setPlainText(message)
 
     def _toggle_live_pose(self) -> None:
         if self._pose_worker is not None:
@@ -483,7 +483,7 @@ class MainWindow(QMainWindow):
             lines.append(f"Mean reprojection error: {sum(valid_residuals)/len(valid_residuals):.2f} px")
         else:
             lines.append("Mean reprojection error: unavailable")
-        self._tracking_monitor_message("\\n".join(lines))
+        self._tracking_monitor_message("\n".join(lines))
         if not joints:
             self.statusBar().showMessage(
                 f"No skeleton · detections {len(selected)} · 3D joints {len(reconstructed)}"
