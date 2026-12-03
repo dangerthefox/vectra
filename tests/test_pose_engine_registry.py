@@ -78,3 +78,62 @@ def test_mediapipe_model_download_failure_is_reported(tmp_path, monkeypatch):
     estimator = MediaPipePoseEstimator(tmp_path / "missing.task")
     with pytest.raises(RuntimeError, match="download failed"):
         estimator.load()
+
+
+
+def test_mediapipe_uses_video_mode_and_monotonic_timestamps(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    model = tmp_path / "pose.task"
+    model.write_bytes(b"model")
+    created = {}
+    landmarks = [
+        SimpleNamespace(x=0.1, y=0.2, visibility=0.9, presence=0.95)
+        for _ in range(33)
+    ]
+
+    class FakeLandmarker:
+        def __init__(self):
+            self.timestamps = []
+
+        def detect_for_video(self, _image, timestamp_ms):
+            self.timestamps.append(timestamp_ms)
+            return SimpleNamespace(pose_landmarks=[landmarks])
+
+        def close(self):
+            pass
+
+    landmarker = FakeLandmarker()
+
+    class FakePoseLandmarker:
+        @staticmethod
+        def create_from_options(options):
+            created["options"] = options
+            return landmarker
+
+    vision = types.ModuleType("mediapipe.tasks.python.vision")
+    vision.RunningMode = SimpleNamespace(VIDEO="VIDEO")
+    vision.PoseLandmarkerOptions = lambda **kwargs: kwargs
+    vision.PoseLandmarker = FakePoseLandmarker
+    python_api = types.ModuleType("mediapipe.tasks.python")
+    python_api.BaseOptions = lambda **kwargs: kwargs
+    python_api.vision = vision
+    tasks = types.ModuleType("mediapipe.tasks")
+    tasks.python = python_api
+    mp = types.ModuleType("mediapipe")
+    mp.ImageFormat = SimpleNamespace(SRGB="SRGB")
+    mp.Image = lambda **kwargs: kwargs
+    mp.tasks = tasks
+    monkeypatch.setitem(sys.modules, "mediapipe", mp)
+    monkeypatch.setitem(sys.modules, "mediapipe.tasks", tasks)
+    monkeypatch.setitem(sys.modules, "mediapipe.tasks.python", python_api)
+    monkeypatch.setitem(sys.modules, "mediapipe.tasks.python.vision", vision)
+
+    estimator = MediaPipePoseEstimator(model)
+    estimator.load()
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+    assert len(estimator.infer(frame)) == 1
+    assert len(estimator.infer(frame)) == 1
+    assert created["options"]["running_mode"] == "VIDEO"
+    assert landmarker.timestamps[1] > landmarker.timestamps[0]
+    estimator.close()
