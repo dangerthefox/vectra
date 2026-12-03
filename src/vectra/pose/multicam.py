@@ -1,8 +1,8 @@
 """Calibrated multi-camera pose inference and 3D reconstruction."""
 from __future__ import annotations
 
-from typing import Protocol
 import time
+from typing import Protocol
 
 import cv2
 import numpy as np
