@@ -33,7 +33,7 @@ def create_pose_estimator(
         return MediaPipePoseEstimator(mediapipe_model or models / "pose_landmarker_full.task")
     if engine_id == "rtmpose":
         from vectra.pose.rtmpose import RTMPoseEstimator
-        return RTMPoseEstimator()
+        return RTMPoseEstimator(models_dir=models)
     if engine_id == "yolo":
         from vectra.pose.estimator import PoseEstimator
         return PoseEstimator(model=str(yolo_model or models / "yolo11n-pose.pt"))
