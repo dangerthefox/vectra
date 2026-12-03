@@ -604,6 +604,8 @@ class MainWindow(QMainWindow):
                     lines.append(f"  behind camera: {detail['behind_cameras']}")
         self._tracking_monitor_message("\n".join(lines))
         if not joints:
+            self._filter_active = False
+            self._refresh_inspector()
             self.viewport_status.setText(
                 f"No 3D skeleton yet · {len(selected)} cameras detected · "
                 f"{len(reconstructed)} / 17 joints reconstructed. "
@@ -1009,6 +1011,8 @@ class MainWindow(QMainWindow):
             self._camera_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._camera_layout.insertWidget(0, self._camera_empty)
         self._refresh_project_camera_list()
+        self._camera_connection_states.pop(source, None)
+        self._refresh_inspector()
         self.statusBar().showMessage(f"Removed device · {name}")
 
     def _open_recorded_clip(self) -> None:
@@ -1119,6 +1123,7 @@ class MainWindow(QMainWindow):
         self._camera_cards[key] = (card, preview, toggle)
         self._camera_layout.addStretch(1)
         self._refresh_project_camera_list()
+        self._refresh_inspector()
 
     def _scan_cameras(self) -> None:
         for index in tuple(self._preview_workers):
@@ -1149,6 +1154,7 @@ class MainWindow(QMainWindow):
             )
         for clip_path, clip_name in self._recorded_clips.items():
             self._add_camera_card(clip_path, clip_path, clip_name, "Recorded video clip")
+        self._refresh_inspector()
         self.statusBar().showMessage(
             f"Camera scan complete · {len(devices)} local device(s) · "
             f"{len(self._network_profiles)} saved network camera(s)"
@@ -1231,6 +1237,8 @@ class MainWindow(QMainWindow):
     def _preview_finished(self, source: int | str) -> None:
         self._preview_workers.pop(source, None)
         self.synchronizer.remove(str(source))
+        self._camera_connection_states[source] = "Stopped"
+        self._refresh_inspector()
         card_key = source if isinstance(source, int) else (
             source if source in self._recorded_clips else f"network:{source}"
         )
