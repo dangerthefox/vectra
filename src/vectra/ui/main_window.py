@@ -833,6 +833,15 @@ class MainWindow(QMainWindow):
             self._tracking_camera_sources.clear()
             self._tracking_state = "Idle"
             self._pose_model_loaded = False
+            self._filter_active = False
+            self._last_live_trackers = {}
+            self._last_pose_update_time = None
+            self._live_pose_fps = 0.0
+            self._live_pose_sources = []
+            self.viewport_status.setText("Waiting for reconstructed 3D joints…")
+            self.tracking_metrics_label.setText(
+                "FPS: — · inference: — ms · camera skew: — ms"
+            )
             self._refresh_inspector()
             self.live_pose_button.setText("Start Real Tracking")
             self.live_pose_button.setEnabled(True)
