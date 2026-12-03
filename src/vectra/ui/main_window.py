@@ -436,7 +436,7 @@ class MainWindow(QMainWindow):
     def _live_pose_finished(self) -> None:
         if self._pose_worker is not None and not self._pose_worker.isRunning():
             self._pose_worker=None
-            self.live_pose_button.setText("Load Calibration & Start Live Pose")
+            self.live_pose_button.setText("Start Real Tracking")
             self.session_label.setText("●  IDLE")
 
     def _toggle_recording(self, recording: bool) -> None:
@@ -520,10 +520,10 @@ class MainWindow(QMainWindow):
             self._seek_playback(min(self._playback_index+1,len(self._playback_frames)-1))
 
     def _configure_osc(self, enabled: bool) -> None:
-        if self._session_started:
+        if self._pose_worker is not None:
             self.runtime.osc.enabled = enabled
         elif enabled:
-            self.statusBar().showMessage("OSC will be enabled when the next session starts")
+            self.statusBar().showMessage("OSC will be enabled when live tracking starts")
         self.osc_host.setEnabled(not enabled)
         self.osc_port.setEnabled(not enabled)
 
