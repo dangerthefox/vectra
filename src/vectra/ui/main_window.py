@@ -208,6 +208,9 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(QLabel("Perspective"))
         layout.addLayout(toolbar)
 
+        self.viewport_status = muted("Waiting for reconstructed 3D joints…")
+        self.viewport_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.viewport_status)
         self.viewport_widget = create_viewport()
         layout.addWidget(self.viewport_widget, 1)
 
@@ -522,6 +525,11 @@ class MainWindow(QMainWindow):
                     lines.append(f"  behind camera: {detail['behind_cameras']}")
         self._tracking_monitor_message("\n".join(lines))
         if not joints:
+            self.viewport_status.setText(
+                f"No 3D skeleton yet · {len(selected)} cameras detected · "
+                f"{len(reconstructed)} / 17 joints reconstructed. "
+                "See Live Tracking Monitor for rejection reasons."
+            )
             self.statusBar().showMessage(
                 f"No skeleton · {len(selected)} camera detections · "
                 f"{len(reconstructed)} reconstructed joints"
@@ -530,6 +538,10 @@ class MainWindow(QMainWindow):
         timestamp = float(result.get("timestamp", time.monotonic()))
         filtered = self.runtime.filters.update(joints, timestamp)
         self.viewport_widget.set_skeleton(filtered)
+        self.viewport_status.setText(
+            f"Live skeleton · {len(filtered)} visible trackers · "
+            f"{len(reconstructed)} reconstructed COCO joints"
+        )
         self.runtime.recorder.write(filtered, timestamp)
         self.runtime.osc.send_skeleton(filtered, result.get("rotations", {}))
         self.runtime.frames += 1
