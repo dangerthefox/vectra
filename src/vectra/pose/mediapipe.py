@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from vectra.pose.estimator import PoseResult
+from vectra.pose.model_assets import ensure_mediapipe_full
 
 # COCO-17 joint order mapped to MediaPipe Pose's 33 landmark indices.
 MEDIAPIPE_TO_COCO17 = (0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28)
@@ -23,11 +24,12 @@ class MediaPipePoseEstimator:
 
     def load(self) -> None:
         if not self.model_path.is_file():
-            raise RuntimeError(
-                "MediaPipe Pose Landmarker model is missing. Download the official "
-                "pose_landmarker_full.task asset and select it in Vectra. Expected: "
-                f"{self.model_path}"
-            )
+            try:
+                ensure_mediapipe_full(self.model_path)
+            except RuntimeError as error:
+                raise RuntimeError(
+                    f"MediaPipe Pose Landmarker model download failed: {error}"
+                ) from error
         try:
             import mediapipe as mp
         except ImportError as error:
