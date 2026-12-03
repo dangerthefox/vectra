@@ -815,10 +815,10 @@ class MainWindow(QMainWindow):
         name = title.text() if title is not None else str(source)
         answer = QMessageBox.question(
             self, "Remove device", f"Remove '{name}' from this project?",
-            QMessageBox.StandardButton.Remove | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
-        if answer != QMessageBox.StandardButton.Remove:
+        if answer != QMessageBox.StandardButton.Yes:
             return
         if self._pose_worker is not None and source in self._live_pose_sources:
             self._toggle_live_pose()
