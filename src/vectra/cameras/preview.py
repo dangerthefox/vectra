@@ -139,19 +139,9 @@ class CameraPreviewWorker(QThread):
                         credentials.encode("utf-8")
                     ).decode("ascii")
                 # Establish TLS explicitly and inspect the peer certificate before
-                # sending HTTP. Some cameras close/clear HTTPSConnection.sock as
-                # soon as response headers arrive, which made post-response pinning
-                # fail even though the TLS handshake had succeeded.
-                connection.connect()
-                tls_socket = connection.sock
-                certificate = (
-                    tls_socket.getpeercert(binary_form=True) if tls_socket is not None else None
-                )
-                if not certificate:
-                    raise RuntimeError(
-                        "TLS handshake succeeded but the camera did not expose a peer certificate."
-                    )
-                actual = hashlib.sha256(certificate).hexdigest()
+                # sending HTTP. Some cameras clear HTTPSConnection.sock once response
+                # headers arrive, so reading it after getresponse() is unreliable.
+                actual = self._peer_certificate_sha256(connection)
                 if actual != self.sha256_fingerprint:
                     raise RuntimeError(
                         "HTTPS certificate SHA-256 does not match the approved fingerprint. "
@@ -206,6 +196,20 @@ class CameraPreviewWorker(QThread):
             finally:
                 if connection is not None:
                     connection.close()
+
+    @staticmethod
+    def _peer_certificate_sha256(connection: HTTPSConnection) -> str:
+        """Return the leaf certificate hash immediately after establishing TLS."""
+        connection.connect()
+        tls_socket = connection.sock
+        certificate = (
+            tls_socket.getpeercert(binary_form=True) if tls_socket is not None else None
+        )
+        if not certificate:
+            raise RuntimeError(
+                "TLS handshake succeeded but the camera did not expose a peer certificate."
+            )
+        return hashlib.sha256(certificate).hexdigest()
 
     @staticmethod
     def _multipart_boundary(content_type: str) -> bytes:
