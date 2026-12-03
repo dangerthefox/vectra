@@ -276,7 +276,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Could not save camera", str(error))
             return
         self._add_camera_card(
-            f"network:{profile.id}", profile.url, profile.name, "Saved network camera"
+            f"network:{profile.url}", profile.url, profile.name, "Saved network camera"
         )
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
@@ -346,7 +346,7 @@ class MainWindow(QMainWindow):
             )
         for profile in self._network_profiles:
             self._add_camera_card(
-                f"network:{profile.id}", profile.url, profile.name, "Saved network camera"
+                f"network:{profile.url}", profile.url, profile.name, "Saved network camera"
             )
         self.statusBar().showMessage(
             f"Camera scan complete · {len(devices)} local device(s) · "
