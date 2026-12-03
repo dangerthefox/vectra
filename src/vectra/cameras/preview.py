@@ -39,6 +39,9 @@ class CameraPreviewWorker(QThread):
         retry_max_seconds: float = 15.0,
         open_timeout_ms: int = 5000,
         read_timeout_ms: int = 3000,
+        capture_width: int = 1920,
+        capture_height: int = 1080,
+        capture_fps: int = 30,
     ) -> None:
         super().__init__(parent)
         self.source = source
@@ -50,6 +53,9 @@ class CameraPreviewWorker(QThread):
         self.retry_max_seconds = max(self.retry_initial_seconds, retry_max_seconds)
         self.open_timeout_ms = max(500, open_timeout_ms)
         self.read_timeout_ms = max(500, read_timeout_ms)
+        self.capture_width = max(160, int(capture_width))
+        self.capture_height = max(120, int(capture_height))
+        self.capture_fps = max(1, int(capture_fps))
         self._running = Event()
         self._running.set()
 
@@ -86,6 +92,13 @@ class CameraPreviewWorker(QThread):
                     delay = min(delay * 2, self.retry_max_seconds)
                     continue
 
+                if isinstance(self.source, int):
+                    # Request a detailed UVC frame before reading. Drivers may
+                    # negotiate a lower supported mode; the actual frame size
+                    # is reported by the calibration preview.
+                    capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.capture_width)
+                    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.capture_height)
+                    capture.set(cv2.CAP_PROP_FPS, self.capture_fps)
                 capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 delay = self.retry_initial_seconds
                 self.connection_changed.emit("Connected")
