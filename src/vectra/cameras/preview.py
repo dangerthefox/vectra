@@ -138,14 +138,29 @@ class CameraPreviewWorker(QThread):
                     headers["Authorization"] = "Basic " + base64.b64encode(
                         credentials.encode("utf-8")
                     ).decode("ascii")
+                # Establish TLS explicitly and inspect the peer certificate before
+                # sending HTTP. Some cameras close/clear HTTPSConnection.sock as
+                # soon as response headers arrive, which made post-response pinning
+                # fail even though the TLS handshake had succeeded.
+                connection.connect()
+                tls_socket = connection.sock
+                certificate = (
+                    tls_socket.getpeercert(binary_form=True) if tls_socket is not None else None
+                )
+                if not certificate:
+                    raise RuntimeError(
+                        "TLS handshake succeeded but the camera did not expose a peer certificate."
+                    )
+                actual = hashlib.sha256(certificate).hexdigest()
+                if actual != self.sha256_fingerprint:
+                    raise RuntimeError(
+                        "HTTPS certificate SHA-256 does not match the approved fingerprint. "
+                        f"Received: {actual}"
+                    )
                 connection.request("GET", path, headers=headers)
                 response = connection.getresponse()
                 if response.status != 200:
                     raise RuntimeError(f"Camera returned HTTP {response.status}.")
-                certificate = connection.sock.getpeercert(binary_form=True) if connection.sock else None
-                if not certificate:
-                    raise RuntimeError("Could not read the HTTPS camera certificate.")
-                actual = hashlib.sha256(certificate).hexdigest()
                 if actual != self.sha256_fingerprint:
                     raise RuntimeError(
                         "HTTPS certificate SHA-256 does not match the approved fingerprint. "
