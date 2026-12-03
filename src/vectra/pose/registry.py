@@ -7,7 +7,6 @@ from typing import Any
 POSE_ENGINES = {
     "openpose": "OpenPose BODY_25",
     "mediapipe": "MediaPipe Pose",
-    "rtmpose": "RTMPose (MMPose)",
     "yolo": "Ultralytics YOLO Pose",
     "directml": "YOLO Pose (ONNX / DirectML)",
 }
@@ -31,9 +30,6 @@ def create_pose_estimator(
     if engine_id == "mediapipe":
         from vectra.pose.mediapipe import MediaPipePoseEstimator
         return MediaPipePoseEstimator(mediapipe_model or models / "pose_landmarker_full.task")
-    if engine_id == "rtmpose":
-        from vectra.pose.rtmpose import RTMPoseEstimator
-        return RTMPoseEstimator(models_dir=models)
     if engine_id == "yolo":
         from vectra.pose.estimator import PoseEstimator
         return PoseEstimator(model=str(yolo_model or models / "yolo11n-pose.pt"))
