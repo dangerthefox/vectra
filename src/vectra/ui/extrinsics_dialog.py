@@ -7,6 +7,8 @@ import re
 
 import cv2
 import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QDoubleSpinBox, QVBoxLayout,
@@ -37,6 +39,7 @@ class ExtrinsicsWizardDialog(QDialog):
         dictionary = cv2.aruco.getPredefinedDictionary(self.marker_config.dictionary_id)
         self.detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
         self.latest_packets = {}
+        self.preview_labels: dict[str, QLabel] = {}
         self.workers = []
         self.intrinsics = {}
         self.intrinsics_paths = {}
@@ -62,8 +65,29 @@ class ExtrinsicsWizardDialog(QDialog):
             )
 
         self.setWindowTitle("Vectra · Multi-Camera Extrinsics")
-        self.resize(700, 330)
+        self.resize(1100, 760)
         layout = QVBoxLayout(self)
+
+        preview_row = QHBoxLayout()
+        preview_row.setSpacing(10)
+        for camera_id, _source, name, _fingerprint in cameras:
+            preview_panel = QVBoxLayout()
+            preview_title = QLabel(name)
+            preview_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            preview_title.setStyleSheet("font-weight: 600; color: #d8e0eb;")
+            preview_panel.addWidget(preview_title)
+            preview = QLabel("Connecting…")
+            preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            preview.setMinimumSize(320, 220)
+            preview.setStyleSheet(
+                "background: #090b0e; color: #aab2c0; "
+                "border: 1px solid #303946; border-radius: 4px;"
+            )
+            self.preview_labels[camera_id] = preview
+            preview_panel.addWidget(preview, 1)
+            preview_row.addLayout(preview_panel, 1)
+        layout.addLayout(preview_row, 1)
+
         marker_size_row = QHBoxLayout()
         marker_size_row.addWidget(QLabel("ArUco marker side length:"))
         self.marker_length_input = QDoubleSpinBox()
@@ -119,6 +143,19 @@ class ExtrinsicsWizardDialog(QDialog):
 
     def _store_packet(self, camera_id, packet):
         self.latest_packets[camera_id] = packet
+        preview = self.preview_labels.get(camera_id)
+        if preview is not None and packet.frame is not None and packet.frame.size:
+            frame = packet.frame
+            height, width = frame.shape[:2]
+            image = QImage(
+                frame.data, width, height, frame.strides[0],
+                QImage.Format.Format_BGR888,
+            ).copy()
+            preview.setPixmap(QPixmap.fromImage(image).scaled(
+                preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
         ready = len(self.latest_packets)
         self.capture_button.setEnabled(ready == len(self.cameras))
         if ready == len(self.cameras):
