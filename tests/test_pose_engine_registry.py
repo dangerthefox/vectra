@@ -45,8 +45,9 @@ def test_mediapipe_mapping_has_unique_17_coco_landmarks():
 
 def test_rtmpose_adapter_converts_mmpose_coco_output(monkeypatch):
     class FakeInferencer:
-        def __init__(self, pose2d):
+        def __init__(self, pose2d, pose2d_weights=None):
             assert pose2d == "rtmpose-m_8xb256-420e_coco-256x192"
+            assert pose2d_weights == "cached-rtmpose.pth"
 
         def __call__(self, _frame, return_vis=False):
             yield {"predictions": [[{
