@@ -843,7 +843,9 @@ class MainWindow(QMainWindow):
             f"{result.get('inference_ms', 0.0):.1f} ms inference",
             f"CAMERAS WITH PERSON DETECTIONS: {len(selected)} / {len(camera_details)}",
             f"Selected detector IDs: {selected or 'none'}",
-            f"Frame-pair skew: {skew_ms:.2f} ms · processed sets: {result.get('processed_sets', 0)}",
+            f"PC receive-time skew: {skew_ms:.2f} ms · processed sets: {result.get('processed_sets', 0)}",
+            "NOTE: read-return timing is not phone sensor capture-time synchronization.",
+            f"Selected frame queue age: {result.get('camera_frame_queue_age_ms', {})}",
             f"Synchronizer: pairs={sync.get('paired_sets', 0)} · skew drops={sync.get('dropped_skew', 0)}",
             f"Frame drops: overflow={sum(sync.get('dropped_overflow', {}).values())} · "
             f"stale={sum(sync.get('dropped_stale', {}).values())} · "
@@ -853,6 +855,11 @@ class MainWindow(QMainWindow):
             f"Thresholds: confidence >= {thresholds.get('min_confidence', 0.2):.2f} · "
             f"reprojection <= {thresholds.get('max_reprojection_error_px', 12.0):.1f}px",
         ]
+        for camera_id, timing in sync.get("arrival_intervals", {}).items():
+            lines.append(
+                f"\\n{camera_id} timing: median interval={timing.get('interval_median_ms')} ms · "
+                f"jitter={timing.get('interval_jitter_ms')} ms · max={timing.get('interval_max_ms')} ms"
+            )
         for camera_id, detail in camera_details.items():
             lines.append(
                 f"\n{camera_id}: {detail.get('status', 'unknown')} · "
