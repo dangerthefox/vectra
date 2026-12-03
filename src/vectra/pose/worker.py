@@ -178,7 +178,5 @@ class PoseTrackingWorker(QThread):
         self._close_estimator()
 
     def stop(self) -> None:
-        """Request a clean stop and wait for the current inference call to finish."""
+        """Request a clean stop; the finished signal owns worker teardown."""
         self._running.clear()
-        if self.isRunning():
-            self.wait(15000)
