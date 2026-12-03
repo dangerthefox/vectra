@@ -1,94 +1,206 @@
-"""Live shared-board multi-camera extrinsic calibration wizard."""
+"""Repeated synchronized shared-marker multi-camera extrinsic calibration wizard."""
 from __future__ import annotations
+
 from dataclasses import asdict
 from pathlib import Path
 import re
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout,
+)
 
 from vectra.calibration.charuco import ArucoMarkerConfig, CameraIntrinsics
-from vectra.calibration.extrinsics import BoardPose, relative_extrinsics
+from vectra.calibration.extrinsics import (
+    BoardPose, average_relative_extrinsics, relative_extrinsics,
+)
 from vectra.calibration.profile import CalibrationProfile, CameraCalibration, save_profile
 from vectra.cameras.preview import CameraPreviewWorker
 
 
 class ExtrinsicsWizardDialog(QDialog):
-    """Capture one stationary board pose in all cameras and save a shared profile."""
-    def __init__(self, cameras: list[tuple[str,int|str,str,str|None]], output_dir: Path, parent=None):
+    """Collect repeated synchronized marker poses and validate camera geometry."""
+
+    MINIMUM_CAPTURES = 8
+    MAX_FRAME_SKEW_MS = 80.0
+
+    def __init__(self, cameras: list[tuple[str, int | str, str, str | None]],
+                 output_dir: Path, parent=None):
         super().__init__(parent)
-        if len(cameras)<2:
+        if len(cameras) < 2:
             raise ValueError("Extrinsic calibration requires at least two cameras.")
-        self.cameras=cameras
-        self.output_dir=Path(output_dir)
-        self.marker_config=ArucoMarkerConfig()
-        self.dictionary=cv2.aruco.getPredefinedDictionary(self.marker_config.dictionary_id)
-        self.detector=cv2.aruco.ArucoDetector(self.dictionary, cv2.aruco.DetectorParameters())
-        self.latest_frames={}
-        self.workers=[]
-        self.intrinsics={}
-        self.intrinsics_paths={}
-        self.captures={}
-        for camera_id,_source,name,_fingerprint in cameras:
-            safe=re.sub(r"[^a-zA-Z0-9_-]+","_",name).strip("_") or "camera"
+        self.cameras = cameras
+        self.output_dir = Path(output_dir)
+        self.marker_config = ArucoMarkerConfig()
+        dictionary = cv2.aruco.getPredefinedDictionary(self.marker_config.dictionary_id)
+        self.detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
+        self.latest_packets = {}
+        self.workers = []
+        self.intrinsics = {}
+        self.intrinsics_paths = {}
+        self.pose_samples: list[dict[str, BoardPose]] = []
+
+        for camera_id, _source, name, _fingerprint in cameras:
+            safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_") or "camera"
             suggested = self.output_dir / f"{safe}_intrinsics.json"
             selected, _ = QFileDialog.getOpenFileName(
                 self, f"Choose {name} Intrinsics", str(suggested),
-                "JSON calibration (*.json);;All files (*.*)"
+                "JSON calibration (*.json);;All files (*.*)",
             )
             if not selected:
                 raise ValueError(f"No intrinsic calibration selected for {name}.")
-            path=Path(selected)
-            profile=CameraIntrinsics.load_json(path)
-            self.intrinsics_paths[camera_id]=path
-            self.intrinsics[camera_id]=(np.asarray(profile.camera_matrix,dtype=float),
-                                        np.asarray(profile.distortion_coefficients,dtype=float))
+            path = Path(selected)
+            profile = CameraIntrinsics.load_json(path)
+            self.intrinsics_paths[camera_id] = path
+            self.intrinsics[camera_id] = (
+                np.asarray(profile.camera_matrix, dtype=float),
+                np.asarray(profile.distortion_coefficients, dtype=float),
+                (int(profile.image_width), int(profile.image_height)),
+            )
+
         self.setWindowTitle("Vectra · Multi-Camera Extrinsics")
-        self.resize(650,260)
-        layout=QVBoxLayout(self)
-        layout.addWidget(QLabel(
-            "Keep the single ArUco marker still and visible to every camera. "
-            "Capture one shared marker pose to solve camera positions relative to the first camera."
-        ))
-        self.status=QLabel("Connecting to cameras…")
+        self.resize(700, 330)
+        layout = QVBoxLayout(self)
+        instructions = QLabel(
+            "Keep both cameras fixed. Show the same 20 cm ArUco marker to every camera. "
+            "Capture it in at least 8 different positions and angles across the shared "
+            "tracking area. Move the marker between captures; do not move the cameras. "
+            "Each capture is accepted only when camera frame timestamps are within "
+            f"{self.MAX_FRAME_SKEW_MS:.0f} ms."
+        )
+        instructions.setWordWrap(True)
+        layout.addWidget(instructions)
+        self.status = QLabel("Connecting to cameras…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        actions=QHBoxLayout()
-        self.capture_button=QPushButton("Capture Shared Marker Pose")
-        self.capture_button.clicked.connect(self.capture_and_solve)
+
+        actions = QHBoxLayout()
+        self.capture_button = QPushButton(f"Capture Pose (0/{self.MINIMUM_CAPTURES})")
+        self.capture_button.clicked.connect(self.capture_pose)
         self.capture_button.setEnabled(False)
         actions.addWidget(self.capture_button)
-        board_button=QPushButton("Save Single Marker PNG")
+        self.save_button = QPushButton("Validate & Save Calibration")
+        self.save_button.clicked.connect(self.save_calibration)
+        self.save_button.setEnabled(False)
+        actions.addWidget(self.save_button)
+        board_button = QPushButton("Save Marker PNG")
         board_button.clicked.connect(self.save_board)
         actions.addWidget(board_button)
-        close_button=QPushButton("Close")
+        close_button = QPushButton("Close")
         close_button.clicked.connect(self.accept)
         actions.addWidget(close_button)
         layout.addLayout(actions)
-        for camera_id,source,name,fingerprint in cameras:
-            worker=CameraPreviewWorker(source,self,sha256_fingerprint=fingerprint)
-            worker.raw_frame_ready.connect(lambda frame,key=camera_id:self._store_frame(key,frame))
-            worker.connection_changed.connect(lambda state,key=name:self._update_status(key,state))
-            worker.error_occurred.connect(lambda message:self.status.setText(message))
+
+        for camera_id, source, name, fingerprint in cameras:
+            worker = CameraPreviewWorker(source, self, sha256_fingerprint=fingerprint)
+            worker.frame_packet_ready.connect(
+                lambda packet, key=camera_id: self._store_packet(key, packet)
+            )
+            worker.connection_changed.connect(
+                lambda state, key=name: self._update_status(key, state)
+            )
+            worker.error_occurred.connect(lambda message: self.status.setText(message))
             self.workers.append(worker)
             worker.start()
 
-    def _store_frame(self,camera_id,frame):
-        self.latest_frames[camera_id]=frame
-        ready=len(self.latest_frames)
-        self.status.setText(f"Latest frames from {ready}/{len(self.cameras)} cameras")
-        self.capture_button.setEnabled(ready==len(self.cameras))
+    def _store_packet(self, camera_id, packet):
+        self.latest_packets[camera_id] = packet
+        ready = len(self.latest_packets)
+        self.capture_button.setEnabled(ready == len(self.cameras))
+        if ready == len(self.cameras):
+            stamps = [self.latest_packets[key].timestamp_ns for key, *_ in self.cameras]
+            skew_ms = (max(stamps) - min(stamps)) / 1_000_000.0
+            self.status.setText(
+                f"Live frames ready · pair skew {skew_ms:.1f} ms · "
+                f"{len(self.pose_samples)}/{self.MINIMUM_CAPTURES} poses captured"
+            )
+        else:
+            self.status.setText(f"Waiting for frames · {ready}/{len(self.cameras)} cameras")
 
-    def _update_status(self,name,state):
+    def _update_status(self, name, state):
         self.status.setText(f"{name}: {state}")
+
+    def _scaled_intrinsics(self, camera_id, frame):
+        matrix, distortion, (cal_width, cal_height) = self.intrinsics[camera_id]
+        height, width = frame.shape[:2]
+        if cal_width <= 0 or cal_height <= 0:
+            raise ValueError(f"Invalid intrinsic image size for {camera_id}.")
+        old_aspect = cal_width / cal_height
+        new_aspect = width / height
+        if abs(old_aspect - new_aspect) / old_aspect > 0.01:
+            raise ValueError(
+                f"{camera_id}: live frame aspect ratio {new_aspect:.4f} does not match "
+                f"intrinsic calibration {old_aspect:.4f}. Recalibrate at the stream's "
+                "actual aspect ratio and orientation."
+            )
+        scaled = matrix.copy()
+        scaled[0, :] *= width / cal_width
+        scaled[1, :] *= height / cal_height
+        return scaled, distortion
+
+    def capture_pose(self):
+        if len(self.latest_packets) != len(self.cameras):
+            self.status.setText("Waiting for a fresh frame from every camera.")
+            return
+        packets = {camera_id: self.latest_packets[camera_id] for camera_id, *_ in self.cameras}
+        stamps = [packet.timestamp_ns for packet in packets.values()]
+        skew_ms = (max(stamps) - min(stamps)) / 1_000_000.0
+        if skew_ms > self.MAX_FRAME_SKEW_MS:
+            self.status.setText(
+                f"Capture rejected: camera frame skew is {skew_ms:.1f} ms "
+                f"(limit {self.MAX_FRAME_SKEW_MS:.0f} ms). Wait for synchronized frames."
+            )
+            return
+
+        board_poses = {}
+        try:
+            for camera_id, _source, name, _fingerprint in self.cameras:
+                frame = packets[camera_id].frame
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                marker_corners, marker_ids, _ = self.detector.detectMarkers(gray)
+                if marker_ids is None:
+                    raise ValueError(f"Marker not detected in {name}.")
+                matches = [
+                    index for index, marker_id in enumerate(marker_ids.reshape(-1))
+                    if int(marker_id) == self.marker_config.marker_id
+                ]
+                if not matches:
+                    raise ValueError(
+                        f"Marker ID {self.marker_config.marker_id} is not visible in {name}."
+                    )
+                image_points = np.asarray(
+                    marker_corners[matches[0]], dtype=np.float32
+                ).reshape(4, 2)
+                matrix, distortion = self._scaled_intrinsics(camera_id, frame)
+                ok, rvec, tvec = cv2.solvePnP(
+                    self.marker_config.object_corners(), image_points,
+                    matrix, distortion, flags=cv2.SOLVEPNP_IPPE_SQUARE,
+                )
+                if not ok or float(tvec.reshape(3)[2]) <= 0:
+                    raise ValueError(f"Could not obtain a valid front-facing marker pose in {name}.")
+                rotation, _ = cv2.Rodrigues(rvec)
+                board_poses[camera_id] = BoardPose(rotation, tvec.reshape(3))
+
+            reference = self.cameras[0][0]
+            relative = relative_extrinsics(board_poses, reference)
+            self.pose_samples.append(relative)
+        except (ValueError, cv2.error) as error:
+            self.status.setText(f"Capture rejected: {error}")
+            return
+
+        count = len(self.pose_samples)
+        self.capture_button.setText(f"Capture Pose ({count}/{self.MINIMUM_CAPTURES})")
+        self.save_button.setEnabled(count >= self.MINIMUM_CAPTURES)
+        self.status.setText(
+            f"Accepted pose {count}/{self.MINIMUM_CAPTURES} · frame skew {skew_ms:.1f} ms. "
+            "Move the marker to a different position and tilt it before the next capture."
+        )
 
     def save_board(self):
         selected, _ = QFileDialog.getSaveFileName(
-            self, "Save Single ArUco Marker",
-            str(self.output_dir / "aruco_marker_0.png"),
-            "PNG image (*.png);;All files (*.*)"
+            self, "Save Single ArUco Marker", str(self.output_dir / "aruco_marker_0.png"),
+            "PNG image (*.png);;All files (*.*)",
         )
         if not selected:
             return
@@ -99,60 +211,40 @@ class ExtrinsicsWizardDialog(QDialog):
             destination.parent.mkdir(parents=True, exist_ok=True)
             self.marker_config.save_image(destination)
         except OSError as error:
-            QMessageBox.critical(self,"Could not save board",str(error))
+            QMessageBox.critical(self, "Could not save marker", str(error))
             return
-        self.status.setText(f"Printable board saved: {destination}")
+        self.status.setText(f"Printable marker saved: {destination}")
 
-    def capture_and_solve(self):
-        if len(self.latest_frames)!=len(self.cameras):
-            self.status.setText("Waiting for frames from every camera.")
+    def save_calibration(self):
+        if len(self.pose_samples) < self.MINIMUM_CAPTURES:
+            self.status.setText(f"Capture at least {self.MINIMUM_CAPTURES} marker poses first.")
             return
-        captures={}
-        for camera_id,_source,name,_fingerprint in self.cameras:
-            frame=self.latest_frames[camera_id]
-            gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
-            marker_corners,marker_ids,_=self.detector.detectMarkers(gray)
-            if marker_ids is None:
-                self.status.setText(f"Single ArUco marker not detected in {name}.")
-                return
-            matches=[i for i,value in enumerate(marker_ids.reshape(-1))
-                     if int(value)==self.marker_config.marker_id]
-            if not matches:
-                self.status.setText(f"Marker ID {self.marker_config.marker_id} not visible in {name}.")
-                return
-            image_points=np.asarray(marker_corners[matches[0]],dtype=np.float32).reshape(4,2)
-            ok,rvec,tvec=cv2.solvePnP(
-                self.marker_config.object_corners(),image_points,
-                self.intrinsics[camera_id][0],self.intrinsics[camera_id][1],
-                flags=cv2.SOLVEPNP_IPPE_SQUARE,
-            )
-            if not ok:
-                self.status.setText(f"Could not solve marker pose in {name}.")
-                return
-            rotation,_=cv2.Rodrigues(rvec)
-            captures[camera_id]=BoardPose(rotation,tvec.reshape(3))
+        reference = self.cameras[0][0]
         try:
-            reference=self.cameras[0][0]
-            poses=relative_extrinsics(captures,reference)
-            camera_profiles={
-                camera_id:CameraCalibration(
-                    intrinsics=CameraIntrinsics.load_json(
-                        self.intrinsics_paths[camera_id]
-                    ),
+            poses, diagnostics = average_relative_extrinsics(
+                self.pose_samples, reference, minimum_samples=self.MINIMUM_CAPTURES,
+            )
+            camera_profiles = {
+                camera_id: CameraCalibration(
+                    intrinsics=CameraIntrinsics.load_json(self.intrinsics_paths[camera_id]),
                     rotation_matrix=poses[camera_id].rotation.astype(float).tolist(),
                     translation_vector=poses[camera_id].translation.astype(float).tolist(),
                 )
-                for camera_id,_source,name,_fingerprint in self.cameras
+                for camera_id, *_ in self.cameras
             }
-            profile=CalibrationProfile(
+            profile = CalibrationProfile(
                 name="Vectra Studio",
-                board_config={"type":"single_aruco_marker",**asdict(self.marker_config)},
+                board_config={
+                    "type": "single_aruco_marker_multi_pose",
+                    **asdict(self.marker_config),
+                    "captures": len(self.pose_samples),
+                },
                 cameras=camera_profiles,
             )
             selected, _ = QFileDialog.getSaveFileName(
                 self, "Save Multi-Camera Calibration",
                 str(self.output_dir / "studio_multicamera.json"),
-                "JSON calibration (*.json);;All files (*.*)"
+                "JSON calibration (*.json);;All files (*.*)",
             )
             if not selected:
                 return
@@ -161,16 +253,28 @@ class ExtrinsicsWizardDialog(QDialog):
                 destination = destination.with_suffix(".json")
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination = save_profile(profile, destination)
-        except (ValueError,RuntimeError,OSError,cv2.error) as error:
-            QMessageBox.critical(self,"Extrinsic calibration failed",str(error))
+        except (ValueError, RuntimeError, OSError, cv2.error) as error:
+            QMessageBox.critical(self, "Calibration validation failed", str(error))
             return
-        QMessageBox.information(
-            self,"Multi-camera calibration saved",
-            f"Reference camera: {reference}\nCameras calibrated: {len(poses)}\n\n{destination}"
-        )
-        self.status.setText(f"Saved shared single-marker multi-camera calibration · {len(poses)} cameras")
 
-    def closeEvent(self,event):
+        details = []
+        for camera_id, stats in diagnostics.items():
+            if camera_id == reference:
+                continue
+            details.append(
+                f"{camera_id}: {int(stats['samples_used'])} accepted, "
+                f"{int(stats['samples_rejected'])} rejected · "
+                f"{stats['translation_spread_m']:.3f} m translation spread · "
+                f"{stats['rotation_spread_deg']:.2f}° rotation spread"
+            )
+        QMessageBox.information(
+            self, "Multi-camera calibration saved",
+            f"Reference camera: {reference}\nCaptures: {len(self.pose_samples)}\n"
+            + "\n".join(details) + f"\n\n{destination}",
+        )
+        self.status.setText(f"Validated multi-pose calibration saved: {destination}")
+
+    def closeEvent(self, event):
         for worker in self.workers:
             worker.stop()
         super().closeEvent(event)
