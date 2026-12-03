@@ -35,7 +35,7 @@ Vectra downloads the selected engine's model assets on first tracking startup an
 
 - **OpenPose BODY_25:** downloads the official CMU BODY_25 Caffe weights into `<OPENPOSE_MODEL_FOLDER>/pose/body_25/`. This is only the model file: OpenPose's native C++ runtime and Python bindings must still be built separately with `BUILD_PYTHON=ON` for the exact Python interpreter used by Vectra.
 - **MediaPipe Pose:** downloads Google's official `pose_landmarker_full.task` asset automatically.
-- **RTMPose:** MMPose's inferencer resolves the configured RTMPose COCO model and downloads its config/checkpoint into the MMPose model cache. A compatible PyTorch/MMCV/MMPose installation is still required.
+- **RTMPose:** Vectra downloads the official RTMPose-M COCO checkpoint into its model folder and passes it to MMPose's inferencer; MMPose resolves the model configuration. A compatible PyTorch/MMCV/MMPose installation is still required.
 - **Ultralytics YOLO Pose:** downloads the official `yolo11n-pose.pt` weights into Vectra's model folder.
 - **YOLO Pose ONNX / DirectML:** downloads the same official YOLO pose weights, exports a fixed 640px ONNX model automatically, and caches both files in Vectra's model folder. Install `python -m pip install -e ".[directml]"` first.
 
