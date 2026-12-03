@@ -219,12 +219,24 @@ class MultiCameraPoseEngine:
                 if not np.isfinite(confidence):
                     continue
                 confidence = float(np.clip(confidence, 0.0, 1.0))
+                raw_keypoints = np.asarray(
+                    detection.keypoints, dtype=np.float64
+                ).copy()
+                invalid_raw = ~np.isfinite(raw_keypoints[:, :3]).all(axis=1)
+                raw_keypoints[invalid_raw, :2] = 0.0
+                raw_keypoints[invalid_raw, 2] = 0.0
+                raw_keypoints[:, 2] = np.clip(
+                    np.nan_to_num(raw_keypoints[:, 2]), 0.0, 1.0
+                )
+                bbox = detection.bbox
+                if bbox is not None and not np.isfinite(np.asarray(bbox, dtype=float)).all():
+                    bbox = None
                 camera_candidates.append({
                     "person_id": int(detection.person_id),
                     "confidence": confidence,
                     "keypoints": keypoints,
-                    "raw_keypoints": np.asarray(detection.keypoints, dtype=np.float64).copy(),
-                    "bbox": detection.bbox,
+                    "raw_keypoints": raw_keypoints,
+                    "bbox": bbox,
                     "projection": projection,
                 })
             locked_id = self.locked_person_ids.get(camera_id)
