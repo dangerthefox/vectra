@@ -222,7 +222,6 @@ class PoseModelManagerDialog(QDialog):
             self.download_all_button.setEnabled(True)
             for _status, button in self._rows.values():
                 button.setEnabled(True)
-            self._refresh_status()
 
     def closeEvent(self, event) -> None:
         if self._worker is not None and self._worker.isRunning():
