@@ -61,6 +61,107 @@ class CharucoBoardConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ArucoMarkerConfig:
+    """One printable ArUco marker with a measured physical side length."""
+    marker_length: float = 0.20
+    marker_id: int = 0
+    dictionary_id: int = cv2.aruco.DICT_4X4_50
+
+    def __post_init__(self) -> None:
+        if self.marker_length <= 0:
+            raise ValueError("Marker side length must be positive.")
+        dictionary = cv2.aruco.getPredefinedDictionary(self.dictionary_id)
+        if not 0 <= self.marker_id < dictionary.bytesList.shape[0]:
+            raise ValueError("Marker ID is not available in the selected dictionary.")
+
+    def object_corners(self) -> np.ndarray:
+        half = self.marker_length / 2.0
+        return np.asarray([[-half, half, 0.0], [half, half, 0.0],
+                           [half, -half, 0.0], [-half, -half, 0.0]], dtype=np.float32)
+
+    def render_image(self, pixels: int = 1200) -> np.ndarray:
+        if pixels < 128:
+            raise ValueError("Marker image must be at least 128 pixels wide.")
+        dictionary = cv2.aruco.getPredefinedDictionary(self.dictionary_id)
+        return cv2.aruco.generateImageMarker(dictionary, self.marker_id, pixels, borderBits=1)
+
+    def save_image(self, path: str | Path, pixels: int = 1200) -> Path:
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not cv2.imwrite(str(destination), self.render_image(pixels)):
+            raise OSError(f"Could not write ArUco marker to {destination}")
+        return destination
+
+
+class ArucoMarkerCalibrationSession:
+    """Collect single-marker views for monocular intrinsic calibration."""
+    def __init__(self, config: ArucoMarkerConfig | None = None, minimum_views: int = 10) -> None:
+        if minimum_views < 5:
+            raise ValueError("At least 5 views are required.")
+        self.config = config or ArucoMarkerConfig()
+        self.minimum_views = minimum_views
+        self.dictionary = cv2.aruco.getPredefinedDictionary(self.config.dictionary_id)
+        self._detector = cv2.aruco.ArucoDetector(
+            self.dictionary, cv2.aruco.DetectorParameters()
+        )
+        self._object_points = self.config.object_corners()
+        self._image_points: list[np.ndarray] = []
+        self._image_size: tuple[int, int] | None = None
+
+    @property
+    def sample_count(self) -> int:
+        return len(self._image_points)
+
+    def detect_frame(self, frame: np.ndarray):
+        if frame is None or frame.size == 0:
+            raise ValueError("Cannot detect a marker in an empty image.")
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        corners, ids, rejected = self._detector.detectMarkers(gray)
+        if ids is None:
+            return [], None, rejected, None
+        matches = [i for i, marker_id in enumerate(ids.reshape(-1))
+                   if int(marker_id) == self.config.marker_id]
+        if not matches:
+            return [], None, rejected, None
+        return [corners[i] for i in matches], np.asarray([[self.config.marker_id]], dtype=np.int32), rejected, None
+
+    def add_frame(self, frame: np.ndarray) -> int:
+        if frame is None or frame.size == 0:
+            raise ValueError("Cannot calibrate from an empty image.")
+        height, width = frame.shape[:2]
+        size = (width, height)
+        if self._image_size is not None and size != self._image_size:
+            raise ValueError(f"Frame size changed from {self._image_size} to {size}; use one fixed camera resolution per calibration.")
+        corners, ids, _rejected, _unused = self.detect_frame(frame)
+        if ids is None:
+            return 0
+        self._image_size = size
+        self._image_points.append(np.asarray(corners[0], dtype=np.float32).reshape(4, 2))
+        return 1
+
+    def clear(self) -> None:
+        self._image_points.clear()
+        self._image_size = None
+
+    def calibrate(self) -> CameraIntrinsics:
+        if self.sample_count < self.minimum_views:
+            raise RuntimeError(f"Collect at least {self.minimum_views} valid marker views before calibration.")
+        assert self._image_size is not None
+        object_points = [self._object_points.copy() for _ in self._image_points]
+        image_points = [points.reshape(4, 1, 2) for points in self._image_points]
+        error, matrix, distortion, _rvecs, _tvecs = cv2.calibrateCamera(
+            object_points, image_points, self._image_size, None, None
+        )
+        return CameraIntrinsics(
+            image_width=self._image_size[0], image_height=self._image_size[1],
+            camera_matrix=matrix.astype(float).tolist(),
+            distortion_coefficients=distortion.reshape(-1).astype(float).tolist(),
+            reprojection_error=float(error), samples_used=self.sample_count,
+            calibrated_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class CameraIntrinsics:
     """Calibrated pinhole camera model and reprojection error."""
     image_width: int
