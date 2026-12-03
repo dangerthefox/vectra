@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from vectra.pose.estimator import PoseResult
+from vectra.pose.model_assets import ensure_yolo11n_pose
 
 
 class DirectMLPoseEstimator:
@@ -37,10 +38,34 @@ class DirectMLPoseEstimator:
 
     def load(self) -> None:
         if not self.model_path.is_file():
-            raise RuntimeError(
-                f"YOLO Pose ONNX model is missing: {self.model_path}. "
-                "Export a pose model with Ultralytics using format='onnx'."
-            )
+            if self.model_path.name != "yolo11n-pose.onnx":
+                raise RuntimeError(f"Custom YOLO Pose ONNX model is missing: {self.model_path}")
+            weights = ensure_yolo11n_pose(self.model_path.with_name("yolo11n-pose.pt"))
+            try:
+                from ultralytics import YOLO
+            except ImportError as error:
+                raise RuntimeError(
+                    "DirectML model preparation needs Ultralytics. Install Vectra with "
+                    "python -m pip install -e '.[directml]'."
+                ) from error
+            try:
+                exported = YOLO(str(weights)).export(
+                    format="onnx", imgsz=self.input_size, opset=17,
+                    simplify=False, dynamic=False
+                )
+                exported_path = Path(exported) if exported else weights.with_suffix(".onnx")
+                if not exported_path.is_file():
+                    exported_path = weights.with_suffix(".onnx")
+                if not exported_path.is_file():
+                    raise RuntimeError("Ultralytics export did not produce an ONNX file.")
+                if exported_path.resolve() != self.model_path.resolve():
+                    import shutil
+                    self.model_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(exported_path, self.model_path)
+            except Exception as error:
+                raise RuntimeError(
+                    f"Could not prepare the DirectML ONNX model from {weights}: {error}"
+                ) from error
         try:
             import onnxruntime as ort
         except ImportError as error:
