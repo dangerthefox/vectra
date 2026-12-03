@@ -83,8 +83,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Vectra | Motion Capture Studio")
-        self.resize(1600, 950)
-        self.setMinimumSize(1100, 700)
+        self.resize(1500, 900)
+        self.setMinimumSize(960, 600)
         self.camera_manager = CameraManager()
         self._preview_workers: dict[int | str, CameraPreviewWorker] = {}
         self._camera_cards: dict[int | str, tuple[QFrame, QLabel, QPushButton]] = {}
@@ -173,12 +173,18 @@ class MainWindow(QMainWindow):
         root_layout.addLayout(header)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setChildrenCollapsible(False)
+        splitter.setChildrenCollapsible(True)
+        splitter.setHandleWidth(5)
+        splitter.setObjectName("StudioWorkspaceSplitter")
         splitter.addWidget(self._project_panel())
         splitter.addWidget(self._camera_panel())
         splitter.addWidget(self._viewport_panel())
         splitter.addWidget(self._inspector_panel())
-        splitter.setSizes([190, 280, 750, 280])
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(2, 5)
+        splitter.setStretchFactor(3, 2)
+        splitter.setSizes([180, 270, 720, 270])
         root_layout.addWidget(splitter, 1)
         self.setCentralWidget(root)
 
@@ -329,7 +335,16 @@ class MainWindow(QMainWindow):
         return panel
 
     def _inspector_panel(self) -> QFrame:
-        panel, layout = make_panel("Inspector")
+        panel, panel_layout = make_panel("Inspector")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(8)
+
         self.inspector_labels: dict[str, QLabel] = {}
         sections = [
             ("SESSION", "session", "State: Idle"),
@@ -341,10 +356,11 @@ class MainWindow(QMainWindow):
         for heading, key, initial in sections:
             group, group_layout = make_panel(heading)
             detail = muted(initial)
+            detail.setMinimumWidth(0)
             self.inspector_labels[key] = detail
             group_layout.addWidget(detail)
             layout.addWidget(group)
-        layout.addStretch(1)
+
         calibration_button = QPushButton("ArUco Calibration Wizard")
         calibration_button.clicked.connect(self._open_calibration_wizard)
         layout.addWidget(calibration_button)
@@ -384,14 +400,14 @@ class MainWindow(QMainWindow):
         self.osc_host.setPlaceholderText("OSC host / headset IP")
         layout.addWidget(self.osc_host)
         self.osc_port = QSpinBox()
-        self.osc_port.setRange(1,65535)
+        self.osc_port.setRange(1, 65535)
         self.osc_port.setValue(9000)
         layout.addWidget(self.osc_port)
         self.relay_enabled = QCheckBox("Enable Roblox / HTTP JSON relay")
         self.relay_enabled.toggled.connect(self._configure_relay)
         layout.addWidget(self.relay_enabled)
         self.relay_port = QSpinBox()
-        self.relay_port.setRange(1,65535)
+        self.relay_port.setRange(1, 65535)
         self.relay_port.setValue(8765)
         layout.addWidget(self.relay_port)
         self.relay_url_label = muted("Relay: stopped")
@@ -400,6 +416,9 @@ class MainWindow(QMainWindow):
         zero_button.setObjectName("Danger")
         zero_button.clicked.connect(self._send_zero)
         layout.addWidget(zero_button)
+        layout.addStretch(1)
+        scroll.setWidget(content)
+        panel_layout.addWidget(scroll, 1)
         return panel
 
     def _open_pose_model_manager(self) -> None:
