@@ -13,7 +13,7 @@ from vectra.pose.mediapipe import MEDIAPIPE_TO_COCO17, MediaPipePoseEstimator
 from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 
 
-def test_registry_exposes_all_five_engines():
+def test_registry_exposes_supported_engines():
     assert set(POSE_ENGINES) == {"openpose", "mediapipe", "yolo", "directml"}
 
 
