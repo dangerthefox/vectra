@@ -69,7 +69,7 @@ class DirectMLPoseEstimator:
                 str(self.model_path), sess_options=options, providers=providers
             )
         except Exception as error:
-            if not self.allow_cpu_fallback or providers == ["CPUExecutionProvider"]:
+            if not self.allow_cpu_fallback or providers == ["CPUExecutionProvider"]::
                 raise RuntimeError(
                     f"Could not load the ONNX pose model with providers {providers}: {error}"
                 ) from error
