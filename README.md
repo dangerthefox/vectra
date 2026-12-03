@@ -34,16 +34,19 @@ Install optional YOLO pose inference when ready:
 ## Current workspace
 
 - Project explorer and workspace navigation
-- Camera workspace with local USB/UVC discovery and RTSP/RTSPS/HTTP/HTTPS network stream previews
+- Camera workspace with local USB/UVC discovery, RTSP/RTSPS/HTTP/HTTPS network streams, saved profiles, and recorded-video clip sources
+- Detachable camera preview windows and a live per-camera ChArUco intrinsic calibration wizard
 - ChArUco board configuration, observation collection, and intrinsic calibration solver
 - Printable ChArUco board image generation
 - Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Central 3D viewport foundation
+- Calibrated multi-camera YOLO-Pose reconstruction, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
+- VRChat OSC tracker output, optional local HTTP skeleton relay for game clients, IMU UDP input, and JSONL/CSV/BVH take recording/playback
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
 - Structured logging and initial automated tests
 
-Local camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed. Use **Add Network Camera** to enter only the camera name and direct stream URL. For HTTPS MJPEG streams, Vectra automatically fetches the server's TLS certificate, calculates its SHA-256 fingerprint, and saves the pin with the profile; no manual fingerprint entry is needed. This is trust-on-first-use, so add cameras only on a network where you trust the camera endpoint. HTTPS fingerprint-pinned previews currently support multipart MJPEG streams; Vectra checks the pinned TLS peer certificate before accepting frames. Saved profiles reload on later launches. Network feeds retry after failures with an interruptible exponential backoff (1–15 seconds). OpenCV FFmpeg builds are used with network open/read timeouts when available; actual HTTPS/TLS support depends on the installed OpenCV video backend and the camera server certificate.\n\nThe camera sync monitor compares monotonic frame-arrival timestamps and reports inter-feed skew for active previews. This is a timing diagnostic, not genlock or hardware clock synchronization; camera exposure times and network transport latency are not corrected. Profiles are stored in the per-user Vectra configuration directory (`network_cameras.json`). URLs containing usernames or passwords are therefore stored locally in that file; use dedicated low-privilege camera credentials and protect your Windows user account. Encrypted credential storage is a follow-up security improvement.
+Local camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed. Use **Add Network Camera** to enter only the camera name and direct stream URL. For HTTPS MJPEG streams, Vectra automatically fetches the server's TLS certificate, calculates its SHA-256 fingerprint, and saves the pin with the profile; no manual fingerprint entry is needed. This is trust-on-first-use, so add cameras only on a network where you trust the camera endpoint. HTTPS fingerprint-pinned previews currently support multipart MJPEG streams; Vectra checks the pinned TLS peer certificate before accepting frames. Saved profiles reload on later launches. Network feeds retry after failures with an interruptible exponential backoff (1–15 seconds). The ChArUco wizard captures live board views and saves per-camera intrinsics; shared-board extrinsics and calibrated projection matrices are available in the calibration API. The demo tracking button drives a synthetic skeleton through the viewport, filter, recorder, and optional OSC/HTTP outputs. Recorded video clips can also be added as camera sources. OpenCV FFmpeg builds are used with network open/read timeouts when available; actual HTTPS/TLS support depends on the installed OpenCV video backend and the camera server certificate.\n\nThe camera sync monitor compares monotonic frame-arrival timestamps and reports inter-feed skew for active previews. This is a timing diagnostic, not genlock or hardware clock synchronization; camera exposure times and network transport latency are not corrected. Profiles are stored in the per-user Vectra configuration directory (`network_cameras.json`). URLs containing usernames or passwords are therefore stored locally in that file; use dedicated low-privilege camera credentials and protect your Windows user account. Encrypted credential storage is a follow-up security improvement.
 
 ## Planned subsystems
 
@@ -83,3 +86,8 @@ See docs/architecture.md for subsystem boundaries and implementation order.
 ## Branding assets
 
 The supplied Vectra logo and workspace reference are intended to live in assets/branding/. They will be integrated after verifying the uploaded image formats and dimensions.
+
+
+## Game relay
+
+Enable **Roblox / HTTP JSON relay** in the inspector to publish the latest tracker positions at `http://127.0.0.1:8765/skeleton`. The relay binds to loopback by default and is intended for local testing; it has no authentication, so do not expose it directly to the public internet. See [the Roblox HttpService example](docs/roblox_http_client.server.luau) for a simple rig-part consumer. For multi-machine access, use a secured network tunnel or authenticated HTTPS reverse proxy.
