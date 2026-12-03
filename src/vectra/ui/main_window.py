@@ -11,6 +11,7 @@ from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -47,7 +48,7 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
-from vectra.pose.openpose import OpenPoseEstimator
+from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
@@ -119,6 +120,17 @@ class MainWindow(QMainWindow):
             self._openpose_root = Path(saved_openpose_root.read_text(encoding="utf-8").strip())
         else:
             self._openpose_root = config.models_dir / "openpose"
+        self._mediapipe_model_path = config.models_dir / "pose_landmarker_full.task"
+        self._yolo_model_path = config.models_dir / "yolo11n-pose.pt"
+        self._pose_engine_settings = config.config_dir / "pose_engine.txt"
+        saved_engine = self._pose_engine_settings.read_text(encoding="utf-8").strip() if self._pose_engine_settings.is_file() else "openpose"
+        self._selected_pose_engine = saved_engine if saved_engine in POSE_ENGINES else "openpose"
+        saved_mp_model = config.config_dir / "mediapipe_model.txt"
+        if saved_mp_model.is_file():
+            self._mediapipe_model_path = Path(saved_mp_model.read_text(encoding="utf-8").strip())
+        saved_yolo_model = config.config_dir / "yolo_model.txt"
+        if saved_yolo_model.is_file():
+            self._yolo_model_path = Path(saved_yolo_model.read_text(encoding="utf-8").strip())
         self._playback_frames = []
         self._playback_index = 0
         self._playback_timer = QTimer(self)
@@ -171,7 +183,7 @@ class MainWindow(QMainWindow):
             for camera in profile.cameras.values()
         ) if profile is not None else 0
         profile_name = profile.name if profile is not None else "None loaded"
-        model_name = "OpenPose BODY_25"
+        model_name = POSE_ENGINES[self._selected_pose_engine]
         model_state = "Loaded" if self._pose_model_loaded else "Not loaded"
         tracked = len(self._last_live_trackers)
         self.inspector_labels["session"].setText(
@@ -328,13 +340,21 @@ class MainWindow(QMainWindow):
         extrinsics_button = QPushButton("Multi-Camera Extrinsics Wizard")
         extrinsics_button.clicked.connect(self._open_extrinsics_wizard)
         layout.addWidget(extrinsics_button)
-        model_button = QPushButton("Configure OpenPose Installation")
-        model_button.clicked.connect(self._open_openpose_setup)
+        layout.addWidget(muted("POSE ENGINE"))
+        self.pose_engine_combo = QComboBox()
+        for engine_id, engine_label in POSE_ENGINES.items():
+            self.pose_engine_combo.addItem(engine_label, engine_id)
+        current_index = self.pose_engine_combo.findData(self._selected_pose_engine)
+        self.pose_engine_combo.setCurrentIndex(max(0, current_index))
+        self.pose_engine_combo.currentIndexChanged.connect(self._on_pose_engine_changed)
+        layout.addWidget(self.pose_engine_combo)
+        model_button = QPushButton("Configure Selected Pose Engine")
+        model_button.clicked.connect(self._configure_selected_pose_engine)
         layout.addWidget(model_button)
         self.start_button = QPushButton("Start Real Tracking")
         self.start_button.setObjectName("Primary")
         self.start_button.setToolTip(
-            "Run OpenPose BODY_25 detection on calibrated live cameras and reconstruct a 3D skeleton."
+            "Run the selected pose engine on calibrated live cameras and reconstruct a 3D skeleton."
         )
         self.start_button.clicked.connect(self._toggle_live_pose)
         self.live_pose_button = self.start_button
@@ -465,6 +485,7 @@ class MainWindow(QMainWindow):
             self._pose_worker=None
             worker.stop()
             self.live_pose_button.setText("Start Real Tracking")
+            self.pose_engine_combo.setEnabled(True)
             self.statusBar().showMessage("Live pose tracking stopped")
             self._tracking_state = "Idle"
             self._pose_model_loaded = False
@@ -488,7 +509,14 @@ class MainWindow(QMainWindow):
             return
         try:
             profile=load_profile(selected)
-            engine=MultiCameraPoseEngine(profile, estimator=OpenPoseEstimator(root=self._openpose_root))
+            estimator = create_pose_estimator(
+                self._selected_pose_engine,
+                models_dir=config.models_dir,
+                openpose_root=self._openpose_root,
+                mediapipe_model=self._mediapipe_model_path,
+                yolo_model=self._yolo_model_path,
+            )
+            engine=MultiCameraPoseEngine(profile, estimator=estimator)
             self._active_calibration_profile = profile
         except (OSError,ValueError,KeyError,RuntimeError,TypeError) as error:
             QMessageBox.warning(
@@ -542,7 +570,7 @@ class MainWindow(QMainWindow):
             sources.append(source)
         self._show_tracking_monitor()
         self._tracking_monitor_message(
-            "Calibration loaded. Starting OpenPose BODY_25 and waiting for frames from: "
+            f"Calibration loaded. Starting {POSE_ENGINES[self._selected_pose_engine]} and waiting for frames from: "
             + ", ".join(engine.projections.keys())
         )
         worker.pose_ready.connect(self._on_live_pose)
@@ -557,6 +585,7 @@ class MainWindow(QMainWindow):
         self._last_live_trackers = {}
         self._refresh_inspector()
         self.live_pose_button.setText("Stop Real Tracking")
+        self.pose_engine_combo.setEnabled(False)
         self.session_label.setText("●  TRACKING · LIVE")
         worker.start()
 
@@ -972,27 +1001,71 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
-    def _open_openpose_setup(self) -> None:
-        selected = QFileDialog.getExistingDirectory(
-            self,
-            "Select OpenPose installation folder",
-            str(self._openpose_root),
-        )
-        if not selected:
+    def _on_pose_engine_changed(self, _index: int) -> None:
+        if self._pose_worker is not None:
             return
-        root = Path(selected).expanduser().resolve()
+        engine_id = self.pose_engine_combo.currentData()
+        if engine_id not in POSE_ENGINES:
+            return
+        self._selected_pose_engine = engine_id
         try:
             config.config_dir.mkdir(parents=True, exist_ok=True)
-            (config.config_dir / "openpose_root.txt").write_text(
-                str(root), encoding="utf-8"
-            )
+            self._pose_engine_settings.write_text(engine_id, encoding="utf-8")
         except OSError as error:
-            QMessageBox.warning(self, "Could not save OpenPose path", str(error))
-            return
-        self._openpose_root = root
+            QMessageBox.warning(self, "Could not save pose engine", str(error))
         self._pose_model_loaded = False
         self._refresh_inspector()
-        self.statusBar().showMessage(f"OpenPose installation selected · {root}")
+        self.statusBar().showMessage(f"Pose engine selected · {POSE_ENGINES[engine_id]}")
+
+    def _configure_selected_pose_engine(self) -> None:
+        engine_id = self._selected_pose_engine
+        if engine_id == "openpose":
+            selected = QFileDialog.getExistingDirectory(
+                self, "Select OpenPose installation folder", str(self._openpose_root)
+            )
+            if not selected:
+                return
+            self._openpose_root = Path(selected).expanduser().resolve()
+            target = config.config_dir / "openpose_root.txt"
+            value = str(self._openpose_root)
+        elif engine_id == "mediapipe":
+            selected, _ = QFileDialog.getOpenFileName(
+                self, "Select MediaPipe Pose Landmarker model", str(self._mediapipe_model_path),
+                "MediaPipe task model (*.task)"
+            )
+            if not selected:
+                return
+            self._mediapipe_model_path = Path(selected).expanduser().resolve()
+            target = config.config_dir / "mediapipe_model.txt"
+            value = str(self._mediapipe_model_path)
+        elif engine_id == "yolo":
+            selected, _ = QFileDialog.getOpenFileName(
+                self, "Select YOLO Pose model", str(self._yolo_model_path),
+                "PyTorch model (*.pt)"
+            )
+            if not selected:
+                return
+            self._yolo_model_path = Path(selected).expanduser().resolve()
+            target = config.config_dir / "yolo_model.txt"
+            value = str(self._yolo_model_path)
+        else:
+            QMessageBox.information(
+                self, "RTMPose setup",
+                "RTMPose is provided by MMPose and requires a compatible PyTorch, "
+                "MMCV and MMPose installation. Install it in this Python environment "
+                "using the official MMPose installation guide. The default RTMPose-M "
+                "COCO model is selected automatically."
+            )
+            return
+        try:
+            config.config_dir.mkdir(parents=True, exist_ok=True)
+            target.write_text(value, encoding="utf-8")
+        except OSError as error:
+            QMessageBox.warning(self, "Could not save model path", str(error))
+            return
+        self._pose_model_loaded = False
+        self._refresh_inspector()
+        self.statusBar().showMessage(f"Saved {POSE_ENGINES[engine_id]} configuration")
 
     def _remove_camera(self, source: int | str) -> None:
         """Remove a camera/clip from this workspace and persisted network list."""
