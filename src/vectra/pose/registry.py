@@ -9,8 +9,8 @@ POSE_ENGINES = {
     "mediapipe": "MediaPipe Pose",
     "rtmpose": "RTMPose (MMPose)",
     "yolo": "Ultralytics YOLO Pose",
+    "directml": "YOLO Pose (ONNX / DirectML)",
 }
-
 
 def create_pose_estimator(
     engine_id: str,
@@ -19,6 +19,8 @@ def create_pose_estimator(
     openpose_root: str | Path | None = None,
     mediapipe_model: str | Path | None = None,
     yolo_model: str | Path | None = None,
+    directml_model: str | Path | None = None,
+    directml_device_id: int = 0,
 ) -> Any:
     """Create the selected detector without importing optional frameworks."""
     models = Path(models_dir)
@@ -27,15 +29,14 @@ def create_pose_estimator(
         return OpenPoseEstimator(root=openpose_root or models / "openpose")
     if engine_id == "mediapipe":
         from vectra.pose.mediapipe import MediaPipePoseEstimator
-        return MediaPipePoseEstimator(
-            mediapipe_model or models / "pose_landmarker_full.task"
-        )
+        return MediaPipePoseEstimator(mediapipe_model or models / "pose_landmarker_full.task")
     if engine_id == "rtmpose":
         from vectra.pose.rtmpose import RTMPoseEstimator
         return RTMPoseEstimator()
     if engine_id == "yolo":
         from vectra.pose.estimator import PoseEstimator
         return PoseEstimator(model=str(yolo_model or models / "yolo11n-pose.pt"))
-    raise ValueError(
-        f"Unknown pose engine {engine_id!r}. Choose one of: {', '.join(POSE_ENGINES)}"
-    )
+    if engine_id == "directml":
+        from vectra.pose.directml import DirectMLPoseEstimator
+        return DirectMLPoseEstimator(directml_model or models / "yolo11n-pose.onnx", device_id=directml_device_id)
+    raise ValueError(f"Unknown pose engine {engine_id!r}. Available: {list(POSE_ENGINES)}")
