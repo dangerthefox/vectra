@@ -37,3 +37,41 @@ def test_store_rejects_unknown_schema(tmp_path: Path) -> None:
 def test_profile_requires_a_name() -> None:
     with pytest.raises(ValueError, match="name"):
         NetworkCameraProfile.create("  ", "https://camera.local/live")
+
+ 
+@pytest.mark.parametrize(
+    "fingerprint",
+    [
+        "a" * 64,
+        ":".join(["aa"] * 32),
+        "AA-" * 31 + "AA",
+    ],
+)
+def test_https_profile_accepts_and_normalizes_sha256(fingerprint: str) -> None:
+    profile = NetworkCameraProfile.create(
+        "Secure camera", "https://camera.local/mjpeg", fingerprint
+    )
+    assert profile.sha256_fingerprint == "aa" * 32
+
+
+def test_https_profile_requires_sha256_fingerprint() -> None:
+    with pytest.raises(ValueError, match="fingerprint"):
+        NetworkCameraProfile.create("Secure camera", "https://camera.local/mjpeg")
+
+
+def test_rejects_invalid_sha256_fingerprint() -> None:
+    with pytest.raises(ValueError, match="64 hexadecimal"):
+        NetworkCameraProfile.create(
+            "Secure camera", "https://camera.local/mjpeg", "not-a-fingerprint"
+        )
+
+
+def test_schema_one_profiles_still_load_without_fingerprint(tmp_path: Path) -> None:
+    path = tmp_path / "network_cameras.json"
+    path.write_text(
+        '{"schema_version": 1, "cameras": [{"id": "old", "name": "Old camera", '
+        '"url": "https://camera.local/mjpeg"}]}',
+        encoding="utf-8",
+    )
+    profile = NetworkCameraStore(path).load()[0]
+    assert profile.sha256_fingerprint is None
