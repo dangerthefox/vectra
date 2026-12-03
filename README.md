@@ -2,7 +2,7 @@
 
 **Vectra** is a desktop motion-capture studio for real-time multi-camera 3D full-body pose tracking and VR integration.
 
-The project is being built in deliberate, testable stages. The foundation includes the Python desktop workspace, local camera discovery and threaded live previews, plus the ChArUco intrinsic-calibration core. Phase 2 is underway: printable calibration-board generation and versioned multi-camera calibration-profile persistence are in place; the guided wizard and extrinsic solver are the next pieces.
+The project is being built in deliberate, testable stages. It now includes a working Qt studio, camera capture, guided per-camera ChArUco intrinsics, shared-board multi-camera extrinsics, a calibrated YOLO-Pose reconstruction engine, a 3D viewport, filtering, VRChat OSC, HTTP relay, and motion take recording/playback. Hardware-specific quality still depends on camera placement, calibration, and the user's GPU/model setup.
 
 ## Requirements
 
@@ -39,24 +39,23 @@ Install optional YOLO pose inference when ready:
 - ChArUco board configuration, observation collection, and intrinsic calibration solver
 - Printable ChArUco board image generation
 - Versioned JSON persistence for per-camera intrinsic calibration profiles
-- Central 3D viewport foundation
+- Orbitable OpenGL 3D skeleton viewport with floor grid and axes
+- Multi-camera shared-board extrinsics wizard and calibrated projection profile generation
 - Calibrated multi-camera YOLO-Pose reconstruction, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
 - VRChat OSC tracker output, optional local HTTP skeleton relay for game clients, IMU UDP input, and JSONL/CSV/BVH take recording/playback
 - Inspector panels for session, calibration, tracking, and OSC
 - Dark studio theme and centralized application settings
 - Structured logging and initial automated tests
 
-Local camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed. Use **Add Network Camera** to enter only the camera name and direct stream URL. For HTTPS MJPEG streams, Vectra automatically fetches the server's TLS certificate, calculates its SHA-256 fingerprint, and saves the pin with the profile; no manual fingerprint entry is needed. This is trust-on-first-use, so add cameras only on a network where you trust the camera endpoint. HTTPS fingerprint-pinned previews currently support multipart MJPEG streams; Vectra checks the pinned TLS peer certificate before accepting frames. Saved profiles reload on later launches. Network feeds retry after failures with an interruptible exponential backoff (1–15 seconds). The ChArUco wizard captures live board views and saves per-camera intrinsics; shared-board extrinsics and calibrated projection matrices are available in the calibration API. The demo tracking button drives a synthetic skeleton through the viewport, filter, recorder, and optional OSC/HTTP outputs. Recorded video clips can also be added as camera sources. OpenCV FFmpeg builds are used with network open/read timeouts when available; actual HTTPS/TLS support depends on the installed OpenCV video backend and the camera server certificate.\n\nThe camera sync monitor compares monotonic frame-arrival timestamps and reports inter-feed skew for active previews. This is a timing diagnostic, not genlock or hardware clock synchronization; camera exposure times and network transport latency are not corrected. Profiles are stored in the per-user Vectra configuration directory (`network_cameras.json`). URLs containing usernames or passwords are therefore stored locally in that file; use dedicated low-privilege camera credentials and protect your Windows user account. Encrypted credential storage is a follow-up security improvement.
+Local camera discovery uses OpenCV and may take a few seconds while checking device indices. Select **Start Preview** on a discovered device to open a live feed. Use **Add Network Camera** to enter only the camera name and direct stream URL. For HTTPS MJPEG streams, Vectra automatically fetches the server's TLS certificate, calculates its SHA-256 fingerprint, and saves the pin with the profile; no manual fingerprint entry is needed. This is trust-on-first-use, so add cameras only on a network where you trust the camera endpoint. HTTPS fingerprint-pinned previews currently support multipart MJPEG streams; Vectra checks the pinned TLS peer certificate before accepting frames. Saved profiles reload on later launches. Network feeds retry after failures with an interruptible exponential backoff (1–15 seconds). The ChArUco wizard captures live board views and saves per-camera intrinsics. After calibrating each camera, use the Multi-Camera Extrinsics Wizard with the same stationary board visible in all cameras to create `studio_multicamera.json`. Install the optional YOLO package (`python -m pip install -e ".[pose]"`), then choose **Load Calibration & Start Live Pose** and select that profile to run real multi-camera pose inference, DLT fusion, FBT mapping, filtering, and optional OSC/HTTP output. **Start Demo Tracking** exercises the viewport, filter, recorder, and outputs without cameras or a model. Recorded video clips can be added as camera sources and detached preview windows are available for alignment. OpenCV FFmpeg builds are used with network open/read timeouts when available; actual HTTPS/TLS support depends on the installed OpenCV video backend and the camera server certificate.\n\nThe camera sync monitor compares monotonic frame-arrival timestamps and reports inter-feed skew for active previews. This is a timing diagnostic, not genlock or hardware clock synchronization; camera exposure times and network transport latency are not corrected. Profiles are stored in the per-user Vectra configuration directory (`network_cameras.json`). URLs containing usernames or passwords are therefore stored locally in that file; use dedicated low-privilege camera credentials and protect your Windows user account. Encrypted credential storage is a follow-up security improvement.
 
-## Planned subsystems
+## Remaining integration work
 
-1. Hardware-grade camera synchronization and detachable preview windows
-2. Guided ChArUco calibration UI and synchronized multi-camera extrinsics
-3. Per-camera 2D pose inference and person selection
-4. Confidence-weighted multi-view triangulation and 3D skeleton solving
-5. Filtering, anatomical constraints, floor alignment, and optional IMU fusion
-6. OSC output for VRChat, Resonite, and SlimeVR plus a custom data relay
-7. Motion recording, playback, and BVH/CSV/JSON export
+1. Hardware-timed synchronization, camera exposure controls, and per-camera person-lock UI
+2. Anatomical IK, bone-length constraints, floor alignment, and production-grade orientation/IMU fusion
+3. Resonite and SlimeVR protocol adapters (current OSC output targets VRChat tracker addresses)
+4. Camera-video/keypoint recording, richer timeline editing, and export validation in target applications
+5. Production security for remote game relays (the included HTTP relay is local-development only)
 
 ## Repository layout
 
@@ -85,7 +84,7 @@ See docs/architecture.md for subsystem boundaries and implementation order.
 
 ## Branding assets
 
-The supplied Vectra logo and workspace reference are intended to live in assets/branding/. They will be integrated after verifying the uploaded image formats and dimensions.
+The supplied Vectra logo, artwork, and layout reference are intended for `assets/branding/`; the uploaded artwork is currently WebP and still needs to be copied into the packaged branding assets.
 
 
 ## Game relay
