@@ -112,7 +112,10 @@ def average_relative_extrinsics(
         median_t = np.median(translations, axis=0)
         translation_distances = np.linalg.norm(translations - median_t, axis=1)
         translation_mad = float(np.median(np.abs(translation_distances - np.median(translation_distances))))
-        translation_limit = max(max_translation_deviation_m, float(np.median(translation_distances)) + 3.0 * 1.4826 * translation_mad)
+        translation_limit = min(
+            max_translation_deviation_m,
+            max(0.03, float(np.median(translation_distances)) + 3.0 * 1.4826 * translation_mad),
+        )
 
         rotation_mean = rotations.mean(axis=0)
         u, _, vt = np.linalg.svd(rotation_mean)
@@ -124,7 +127,10 @@ def average_relative_extrinsics(
         rotation_angles = np.arccos(cos_angles)
         rotation_median = float(np.median(rotation_angles))
         rotation_mad = float(np.median(np.abs(rotation_angles - rotation_median)))
-        angle_limit = max(rotation_limit, rotation_median + 3.0 * 1.4826 * rotation_mad)
+        angle_limit = min(
+            rotation_limit,
+            max(np.deg2rad(2.0), rotation_median + 3.0 * 1.4826 * rotation_mad),
+        )
         keep = (translation_distances <= translation_limit) & (rotation_angles <= angle_limit)
 
         if int(keep.sum()) < minimum_samples:
