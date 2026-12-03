@@ -7,14 +7,15 @@ import types
 import numpy as np
 import pytest
 
+from vectra.pose.directml import DirectMLPoseEstimator
 from vectra.pose.estimator import PoseEstimator
 from vectra.pose.mediapipe import MEDIAPIPE_TO_COCO17, MediaPipePoseEstimator
 from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 from vectra.pose.rtmpose import RTMPoseEstimator
 
 
-def test_registry_exposes_all_four_engines():
-    assert set(POSE_ENGINES) == {"openpose", "mediapipe", "rtmpose", "yolo"}
+def test_registry_exposes_all_five_engines():
+    assert set(POSE_ENGINES) == {"openpose", "mediapipe", "rtmpose", "yolo", "directml"}
 
 
 def test_registry_creates_yolo_without_loading_optional_package(tmp_path):
@@ -22,6 +23,12 @@ def test_registry_creates_yolo_without_loading_optional_package(tmp_path):
     assert isinstance(estimator, PoseEstimator)
     assert estimator.model_name.endswith("yolo11n-pose.pt")
 
+
+def test_registry_creates_directml_without_loading_onnxruntime(tmp_path):
+    estimator = create_pose_estimator("directml", models_dir=tmp_path, directml_device_id=1)
+    assert isinstance(estimator, DirectMLPoseEstimator)
+    assert estimator.model_path == tmp_path / "yolo11n-pose.onnx"
+    assert estimator.device_id == 1
 
 def test_registry_rejects_unknown_engine(tmp_path):
     with pytest.raises(ValueError, match="Unknown pose engine"):
