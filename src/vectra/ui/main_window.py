@@ -43,6 +43,9 @@ from vectra.cameras.preview import CameraPreviewWorker
 from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
+from vectra.calibration.profile import load_profile
+from vectra.pose.multicam import MultiCameraPoseEngine
+from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
@@ -100,6 +103,8 @@ class MainWindow(QMainWindow):
         self._session_timer.timeout.connect(self._tracking_tick)
         self._session_started = False
         self._record_path = None
+        self._pose_worker: PoseTrackingWorker | None = None
+        self._live_pose_sources: list[int | str] = []
         self._playback_frames = []
         self._playback_index = 0
         self._playback_timer = QTimer(self)
@@ -245,6 +250,9 @@ class MainWindow(QMainWindow):
         extrinsics_button = QPushButton("Multi-Camera Extrinsics Wizard")
         extrinsics_button.clicked.connect(self._open_extrinsics_wizard)
         layout.addWidget(extrinsics_button)
+        self.live_pose_button = QPushButton("Load Calibration & Start Live Pose")
+        self.live_pose_button.clicked.connect(self._toggle_live_pose)
+        layout.addWidget(self.live_pose_button)
         self.start_button = QPushButton("Start Live Session")
         self.start_button.setObjectName("Primary")
         self.start_button.setText("Start Demo Tracking")
@@ -334,6 +342,102 @@ class MainWindow(QMainWindow):
         dialog.exec()
         for source in active:
             self._toggle_preview(source)
+
+    def _toggle_live_pose(self) -> None:
+        if self._pose_worker is not None:
+            worker=self._pose_worker
+            self._pose_worker=None
+            worker.stop()
+            self.live_pose_button.setText("Load Calibration & Start Live Pose")
+            self.statusBar().showMessage("Live pose tracking stopped")
+            return
+        selected,_=QFileDialog.getOpenFileName(
+            self,"Load multi-camera calibration",str(config.calibrations_dir),
+            "Vectra calibration (*.json)"
+        )
+        if not selected:
+            return
+        try:
+            profile=load_profile(selected)
+            engine=MultiCameraPoseEngine(profile)
+        except (OSError,ValueError,KeyError,RuntimeError) as error:
+            QMessageBox.warning(self,"Calibration could not be loaded",str(error))
+            return
+        available={}
+        for key in self._camera_cards:
+            if isinstance(key,int):
+                available[f"usb:{key}"]=key
+            else:
+                source=str(key).removeprefix("network:")
+                if "://" in source:
+                    available[f"network:{source}"]=source
+        missing=[camera_id for camera_id in engine.projections if camera_id not in available]
+        if missing:
+            QMessageBox.warning(
+                self,"Calibrated cameras missing",
+                "Connect or add these calibrated camera sources first:\n"+ "\n".join(missing)
+            )
+            return
+        if len(engine.projections)<2:
+            QMessageBox.warning(self,"Not enough cameras","At least two calibrated cameras are required.")
+            return
+        if self._session_started:
+            self._toggle_tracking()
+        try:
+            from vectra.osc.streamer import OSCStreamer
+            self.runtime.osc=OSCStreamer(self.osc_host.text().strip() or "127.0.0.1",self.osc_port.value())
+            self.runtime.osc.enabled=self.osc_enabled.isChecked()
+        except (ValueError,OSError) as error:
+            QMessageBox.warning(self,"OSC configuration",str(error))
+            return
+        worker=PoseTrackingWorker(engine,self)
+        sources=[]
+        for camera_id in engine.projections:
+            source=available[camera_id]
+            if source not in self._preview_workers:
+                self._toggle_preview(source)
+            preview_worker=self._preview_workers.get(source)
+            if preview_worker is None:
+                QMessageBox.warning(self,"Camera unavailable",f"Could not start camera {camera_id}.")
+                return
+            preview_worker.raw_frame_ready.connect(
+                lambda frame,cid=camera_id,target=worker: target.submit_frame(cid,frame)
+            )
+            sources.append(source)
+        worker.pose_ready.connect(self._on_live_pose)
+        worker.status_changed.connect(self.statusBar().showMessage)
+        worker.error_occurred.connect(self._live_pose_error)
+        worker.finished.connect(self._live_pose_finished)
+        self._pose_worker=worker
+        self._live_pose_sources=sources
+        self.live_pose_button.setText("Stop Live Pose Tracking")
+        self.session_label.setText("●  TRACKING · LIVE")
+        worker.start()
+
+    def _on_live_pose(self,result: dict) -> None:
+        joints=result.get("fbt",{})
+        if not joints:
+            return
+        timestamp=float(result.get("timestamp",time.monotonic()))
+        filtered=self.runtime.filters.update(joints,timestamp)
+        self.viewport_widget.set_skeleton(filtered)
+        self.runtime.recorder.write(filtered,timestamp)
+        self.runtime.osc.send_skeleton(filtered,result.get("rotations",{}))
+        self.runtime.frames+=1
+        self.statusBar().showMessage(
+            f"Live YOLO tracking · {len(filtered)} trackers · "
+            f"{len(result.get('selected_people',{}))} cameras"
+        )
+
+    def _live_pose_error(self,message: str) -> None:
+        self.statusBar().showMessage(message)
+        logger.error(message)
+
+    def _live_pose_finished(self) -> None:
+        if self._pose_worker is not None and not self._pose_worker.isRunning():
+            self._pose_worker=None
+            self.live_pose_button.setText("Load Calibration & Start Live Pose")
+            self.session_label.setText("●  IDLE")
 
     def _toggle_tracking(self) -> None:
         if self._session_started:
@@ -770,6 +874,9 @@ class MainWindow(QMainWindow):
             self._stop_preview(index)
         self._session_timer.stop()
         self._playback_timer.stop()
+        if self._pose_worker is not None:
+            self._pose_worker.stop()
+            self._pose_worker=None
         for window in tuple(self._camera_popouts.values()):
             window.close()
         self._camera_popouts.clear()
