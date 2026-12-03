@@ -39,7 +39,7 @@ class CalibrationWizardDialog(QDialog):
         self.connection_status=QLabel("Connecting to camera…")
         self.connection_status.setStyleSheet("color:#9aa7b8;font-weight:600;")
         layout.addWidget(self.connection_status)
-        self.status=QLabel("Show the single ArUco marker clearly. Capture at least 10 different positions, distances, and angles.")
+        self.status=QLabel("Show the single ArUco marker clearly. Marker ID 0 · 4x4_50 dictionary · 20 cm physical side length. Capture at least 10 views with varied tilt, distance, and position.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.detection_status=QLabel("Single-marker detection: waiting for frames")
@@ -50,7 +50,7 @@ class CalibrationWizardDialog(QDialog):
         self.progress.setValue(0)
         self.progress.setFormat("Calibration views: %v / 10 minimum")
         layout.addWidget(self.progress)
-        self.sample_details=QLabel("No views captured · Minimum 10 views · Keep the camera resolution unchanged")
+        self.sample_details=QLabel("No views captured · Minimum 10 views · Print marker square at exactly 20 cm · Keep camera resolution unchanged")
         self.sample_details.setWordWrap(True)
         self.sample_details.setStyleSheet("color:#8793a3;")
         layout.addWidget(self.sample_details)
@@ -138,12 +138,12 @@ class CalibrationWizardDialog(QDialog):
         count=self.session.sample_count
         self.progress.setValue(min(count,5))
         self.progress.setFormat(
-            f"Calibration views: {count} / 5 minimum"
-            if count < 5 else f"Calibration views: {count} · ready to solve"
+            f"Calibration views: {count} / {self.session.minimum_views} minimum"
+            if count < self.session.minimum_views else f"Calibration views: {count} · ready to solve"
         )
         self.sample_details.setText(
             f"{count} accepted views · Latest detection: {self._last_corner_count} matching marker · "
-            "Move and tilt the marker between captures to cover different positions and angles."
+            "Move and tilt the marker between captures; avoid repeating the same view."
         )
         self.solve_button.setEnabled(count >= self.session.minimum_views)
         self.clear_button.setEnabled(count > 0)
@@ -160,7 +160,7 @@ class CalibrationWizardDialog(QDialog):
         if answer == QMessageBox.StandardButton.Yes:
             self.session.clear()
             self._refresh_sample_progress()
-            self.status.setText("Captures cleared. Reposition the board and capture new views.")
+            self.status.setText("Captures cleared. Reposition and tilt the marker before capturing new views.")
 
     def capture_sample(self) -> None:
         if self._last_frame is None:
@@ -168,8 +168,7 @@ class CalibrationWizardDialog(QDialog):
             return
         if self._last_corner_count < 1:
             self.status.setText(
-                f"Only {self._last_corner_count} markers detected. "
-                f"At least {self.session.minimum_corners} are needed for a useful view."
+                "The configured marker ID is not visible. Show the marker clearly and try again."
             )
             return
         try:
@@ -202,7 +201,7 @@ class CalibrationWizardDialog(QDialog):
         except OSError as error:
             QMessageBox.critical(self,"Could not save board",str(error))
             return
-        self.status.setText(f"Printable board saved: {destination}")
+        self.status.setText(f"Printable marker saved: {destination}. Print the black marker square exactly 20 cm wide.")
 
     def solve(self) -> None:
         try:
