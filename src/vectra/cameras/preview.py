@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import socket
 import ssl
 from http.client import HTTPSConnection
 from threading import Event
@@ -125,10 +126,25 @@ class CameraPreviewWorker(QThread):
                 # The explicit SHA-256 pin is the trust anchor for self-signed cameras.
                 context.check_hostname = False
                 context.verify_mode = ssl.CERT_NONE
+                timeout = max(self.open_timeout_ms, self.read_timeout_ms) / 1000
                 connection = HTTPSConnection(
-                    host, port, timeout=max(self.open_timeout_ms, self.read_timeout_ms) / 1000,
-                    context=context,
+                    host, port, timeout=timeout, context=context,
                 )
+                # Open and wrap the socket explicitly. This avoids relying on
+                # HTTPSConnection.connect() internals across camera TLS stacks.
+                raw_socket = socket.create_connection((host, port), timeout=timeout)
+                try:
+                    tls_socket = context.wrap_socket(raw_socket, server_hostname=host)
+                except Exception:
+                    raw_socket.close()
+                    raise
+                connection.sock = tls_socket
+                certificate = tls_socket.getpeercert(binary_form=True)
+                if not certificate:
+                    raise RuntimeError(
+                        "TLS connected, but no peer certificate was exposed by the camera."
+                    )
+                actual = hashlib.sha256(certificate).hexdigest()
                 path = parsed.path or "/"
                 if parsed.query:
                     path += "?" + parsed.query
@@ -138,10 +154,7 @@ class CameraPreviewWorker(QThread):
                     headers["Authorization"] = "Basic " + base64.b64encode(
                         credentials.encode("utf-8")
                     ).decode("ascii")
-                # Establish TLS explicitly and inspect the peer certificate before
-                # sending HTTP. Some cameras clear HTTPSConnection.sock once response
-                # headers arrive, so reading it after getresponse() is unreliable.
-                actual = self._peer_certificate_sha256(connection)
+                # Verify the leaf certificate before sending any HTTP request.
                 if actual != self.sha256_fingerprint:
                     raise RuntimeError(
                         "HTTPS certificate SHA-256 does not match the approved fingerprint. "
@@ -196,20 +209,6 @@ class CameraPreviewWorker(QThread):
             finally:
                 if connection is not None:
                     connection.close()
-
-    @staticmethod
-    def _peer_certificate_sha256(connection: HTTPSConnection) -> str:
-        """Return the leaf certificate hash immediately after establishing TLS."""
-        connection.connect()
-        tls_socket = connection.sock
-        certificate = (
-            tls_socket.getpeercert(binary_form=True) if tls_socket is not None else None
-        )
-        if not certificate:
-            raise RuntimeError(
-                "TLS handshake succeeded but the camera did not expose a peer certificate."
-            )
-        return hashlib.sha256(certificate).hexdigest()
 
     @staticmethod
     def _multipart_boundary(content_type: str) -> bytes:
