@@ -108,9 +108,13 @@ class SlimeVRVMCReceiver:
             return True
 
         if address == "/VMC/Ext/OK":
+            try:
+                skeleton_present = bool(args and int(args[0]) != 0)
+            except (TypeError, ValueError):
+                return False
             with self._lock:
                 self._record_packet(now)
-                self._skeleton_present = bool(args and int(args[0]) != 0)
+                self._skeleton_present = skeleton_present
             return True
 
         if address not in (
