@@ -219,6 +219,11 @@ class RoomMarkerMapDialog(QDialog):
     def _load(self):
         room = load_room_map(self.path)
         self.name_edit.setText(room.name)
+        dictionary_index = self.dictionary_combo.findData(room.dictionary_id)
+        if dictionary_index < 0:
+            raise ValueError(f"Unsupported ArUco dictionary ID: {room.dictionary_id}")
+        self.dictionary_combo.setCurrentIndex(dictionary_index)
+        self._refresh_marker_id_range()
         self.table.setRowCount(0)
         for marker in room.markers:
             self._append_row(
