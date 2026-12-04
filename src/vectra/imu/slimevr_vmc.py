@@ -197,15 +197,23 @@ class SlimeVRVMCReceiver:
     def map_tracker_name(cls, name: str) -> str | None:
         """Map common SlimeVR labels to Vectra's existing FBT tracker keys."""
         normalized = cls._normalize_tracker_name(name)
+        if normalized.startswith("tracker"):
+            normalized = normalized[len("tracker"):]
+        if normalized.endswith("tracker"):
+            normalized = normalized[:-len("tracker")]
         aliases = {
             "waist": "hip", "hip": "hip", "hips": "hip", "pelvis": "hip",
             "chest": "chest", "upperchest": "chest", "torso": "chest",
             "leftknee": "left_knee", "kneel": "left_knee",
+            "leftupperleg": "left_knee", "leftthigh": "left_knee",
             "rightknee": "right_knee", "kneer": "right_knee",
+            "rightupperleg": "right_knee", "rightthigh": "right_knee",
             "leftfoot": "left_foot", "leftankle": "left_foot", "footl": "left_foot",
             "rightfoot": "right_foot", "rightankle": "right_foot", "footr": "right_foot",
             "leftelbow": "left_elbow", "elbowl": "left_elbow",
+            "leftupperarm": "left_elbow",
             "rightelbow": "right_elbow", "elbowr": "right_elbow",
+            "rightupperarm": "right_elbow",
         }
         return aliases.get(normalized)
 
