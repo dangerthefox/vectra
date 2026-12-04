@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QCoreApplication
-
 from vectra.pose.estimator import PoseResult
 from vectra.pose.uncalibrated_worker import UncalibratedCameraPoseWorker
 
@@ -31,7 +29,6 @@ class FakeEstimator:
 
 
 def test_uncalibrated_worker_processes_each_camera_without_calibration(qtbot):
-    app = QCoreApplication.instance() or QCoreApplication([])
     estimator = FakeEstimator()
     worker = UncalibratedCameraPoseWorker(estimator)
     received = []
