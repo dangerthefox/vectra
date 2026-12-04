@@ -8,16 +8,23 @@ COCO_KEYPOINTS = ("nose","left_eye","right_eye","left_ear","right_ear","left_sho
 
 
 def opencv_to_unity(point: list[float] | np.ndarray, scale: float = 1.0,
-                    offset: tuple[float,float,float] = (0.0,0.0,0.0)) -> list[float]:
-    """Convert OpenCV camera/world axes (right, down, forward) to Unity (right, up, forward)."""
+                    offset: tuple[float,float,float] = (0.0,0.0,0.0),
+                    flip_y: bool = True) -> list[float]:
+    """Convert a point to Unity axes, optionally flipping OpenCV's downward Y axis.
+
+    Room-map coordinates already use a Y-up frame established by an upright
+    anchor marker, so callers using that world frame must set flip_y=False.
+    """
     p = np.asarray(point, dtype=float)
     if p.shape != (3,) or not np.all(np.isfinite(p)) or scale <= 0:
         raise ValueError("Expected a finite XYZ point and positive scale.")
-    return (np.array([p[0], -p[1], p[2]]) * scale + np.asarray(offset)).tolist()
+    converted = np.array([p[0], -p[1] if flip_y else p[1], p[2]])
+    return (converted * scale + np.asarray(offset)).tolist()
 
 
 def map_coco_to_fbt(keypoints: dict[str, list[float]], scale: float = 1.0,
-                    offset: tuple[float,float,float] = (0.0,0.0,0.0)) -> dict[str, list[float]]:
+                    offset: tuple[float,float,float] = (0.0,0.0,0.0),
+                    flip_y: bool = True) -> dict[str, list[float]]:
     """Map COCO joints into VR-friendly anchors; absent joints are not fabricated."""
     def avg(*names):
         values = [np.asarray(keypoints[n], dtype=float) for n in names if n in keypoints]
@@ -31,7 +38,8 @@ def map_coco_to_fbt(keypoints: dict[str, list[float]], scale: float = 1.0,
         "left_foot": avg("left_ankle"), "right_foot": avg("right_ankle"),
         "left_hand": avg("left_wrist"), "right_hand": avg("right_wrist"),
     }
-    return {name: opencv_to_unity(point, scale, offset) for name, point in mapped.items() if point is not None}
+    return {name: opencv_to_unity(point, scale, offset, flip_y=flip_y)
+            for name, point in mapped.items() if point is not None}
 
 
 def estimate_tracker_rotations(joints: dict[str, list[float]]) -> dict[str, list[float]]:

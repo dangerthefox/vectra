@@ -448,7 +448,10 @@ class MultiCameraPoseEngine:
         for detail in joint_diagnostics.values():
             reason = detail["reason"]
             reason_counts[reason] = reason_counts.get(reason, 0) + 1
-        fbt = map_coco_to_fbt(joints)
+        # Room-map world coordinates inherit the upright anchor marker's frame:
+        # +Y already points up. Traditional camera calibration uses OpenCV world
+        # axes, where +Y points down, and still needs the conversion flip.
+        fbt = map_coco_to_fbt(joints, flip_y=self.room_map is None)
         return {
             "joints_3d": joints,
             "fbt": fbt,
