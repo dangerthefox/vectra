@@ -114,3 +114,15 @@ def test_room_map_engine_registers_three_camera_streams():
     )
     assert set(engine.projections) == {"front", "left", "right"}
     assert engine.room_map is not None
+
+def test_room_map_persists_selectable_6x6_dictionary():
+    room = RoomMap(
+        "six by six", (
+            RoomMarker(0, 0.20, (0.0, 0.0, 1.0)),
+            RoomMarker(1, 0.20, (0.5, 0.0, 1.0)),
+            RoomMarker(2, 0.20, (0.0, 0.5, 1.5)),
+        ),
+        dictionary_id=cv2.aruco.DICT_6X6_250,
+    )
+    restored = RoomMap.from_dict(room.to_dict())
+    assert restored.dictionary_id == cv2.aruco.DICT_6X6_250

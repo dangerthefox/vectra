@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget,
+    QComboBox, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
 )
 
@@ -16,6 +16,19 @@ from vectra.calibration.room_map import (
     RoomMap, RoomMarker, build_room_map_from_reference_view,
     load_room_map, save_room_map,
 )
+
+
+_ARUCO_DICTIONARIES = [
+    ("4x4_50", cv2.aruco.DICT_4X4_50), ("4x4_100", cv2.aruco.DICT_4X4_100),
+    ("4x4_250", cv2.aruco.DICT_4X4_250), ("4x4_1000", cv2.aruco.DICT_4X4_1000),
+    ("5x5_50", cv2.aruco.DICT_5X5_50), ("5x5_100", cv2.aruco.DICT_5X5_100),
+    ("5x5_250", cv2.aruco.DICT_5X5_250), ("5x5_1000", cv2.aruco.DICT_5X5_1000),
+    ("6x6_50", cv2.aruco.DICT_6X6_50), ("6x6_100", cv2.aruco.DICT_6X6_100),
+    ("6x6_250", cv2.aruco.DICT_6X6_250), ("6x6_1000", cv2.aruco.DICT_6X6_1000),
+    ("7x7_50", cv2.aruco.DICT_7X7_50), ("7x7_100", cv2.aruco.DICT_7X7_100),
+    ("7x7_250", cv2.aruco.DICT_7X7_250), ("7x7_1000", cv2.aruco.DICT_7X7_1000),
+    ("original", cv2.aruco.DICT_ARUCO_ORIGINAL),
+]
 
 
 class RoomMarkerMapDialog(QDialog):
@@ -40,6 +53,12 @@ class RoomMarkerMapDialog(QDialog):
         form = QFormLayout()
         self.name_edit = QLineEdit("Tracking Room")
         form.addRow("Room name", self.name_edit)
+        self.dictionary_combo = QComboBox()
+        for label, dictionary_id in _ARUCO_DICTIONARIES:
+            self.dictionary_combo.addItem(label, dictionary_id)
+        self.dictionary_combo.setCurrentIndex(self.dictionary_combo.findData(cv2.aruco.DICT_6X6_250))
+        self.dictionary_combo.currentIndexChanged.connect(self._refresh_marker_id_range)
+        form.addRow("ArUco dictionary", self.dictionary_combo)
         layout.addLayout(form)
         capture_row = QHBoxLayout()
         self.marker_size = QDoubleSpinBox()
@@ -48,7 +67,7 @@ class RoomMarkerMapDialog(QDialog):
         self.marker_size.setSingleStep(0.01)
         self.marker_size.setValue(0.20)
         self.anchor_id = QSpinBox()
-        self.anchor_id.setRange(0, 49)
+        self.anchor_id.setRange(0, 249)
         capture_row.addWidget(QLabel("Printed marker side"))
         capture_row.addWidget(self.marker_size)
         capture_row.addWidget(QLabel("Anchor ID"))
@@ -79,7 +98,7 @@ class RoomMarkerMapDialog(QDialog):
         actions.addStretch(1)
         layout.addLayout(actions)
         note = QLabel(
-            "Use unique IDs from the 4x4_50 dictionary. Markers on the two walls should "
+            "Use unique IDs from the selected ArUco dictionary. Markers on the two walls should "
             "have measured positions and orientations. At least 3 markers must be visible "
             "to each camera. Lens intrinsics are still needed for accurate 3D localization."
         )
@@ -106,7 +125,7 @@ class RoomMarkerMapDialog(QDialog):
         self._latest_frame = getattr(packet, "frame", None)
         if self._latest_frame is not None:
             gray = cv2.cvtColor(self._latest_frame, cv2.COLOR_BGR2GRAY)
-            dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+            dictionary = cv2.aruco.getPredefinedDictionary(self._selected_dictionary_id())
             detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
             _corners, ids, _rejected = detector.detectMarkers(gray)
             found = [] if ids is None else sorted(int(value) for value in ids.reshape(-1))
@@ -120,11 +139,11 @@ class RoomMarkerMapDialog(QDialog):
             return
         frame = self._latest_frame
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        dictionary = cv2.aruco.getPredefinedDictionary(self._selected_dictionary_id())
         detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
         corners, ids, _rejected = detector.detectMarkers(gray)
         if ids is None:
-            QMessageBox.warning(self, "No markers detected", "Show at least three uniquely numbered 4x4_50 markers in this camera view.")
+            QMessageBox.warning(self, "No markers detected", f"Show at least three uniquely numbered {self.dictionary_combo.currentText()} markers in this camera view.")
             return
         width = frame.shape[1]
         height = frame.shape[0]
@@ -133,13 +152,19 @@ class RoomMarkerMapDialog(QDialog):
         try:
             room = build_room_map_from_reference_view(
                 ids.reshape(-1), corners, self.marker_size.value(), self.anchor_id.value(),
-                matrix, np.zeros(5), name=self.name_edit.text().strip() or "Auto-mapped room",
+                matrix, np.zeros(5), dictionary_id=self._selected_dictionary_id(),
+                name=self.name_edit.text().strip() or "Auto-mapped room",
             )
             save_room_map(room, self.path)
         except (ValueError, RuntimeError, OSError) as error:
             QMessageBox.warning(self, "Could not build room map", str(error))
             return
         self.name_edit.setText(room.name)
+        dictionary_index = self.dictionary_combo.findData(room.dictionary_id)
+        if dictionary_index < 0:
+            raise ValueError(f"Unsupported ArUco dictionary ID: {room.dictionary_id}")
+        self.dictionary_combo.setCurrentIndex(dictionary_index)
+        self._refresh_marker_id_range()
         self.table.setRowCount(0)
         for marker in room.markers:
             self._append_row(marker.marker_id, marker.size_m, *marker.position_m, *marker.rotation_deg)
@@ -158,6 +183,14 @@ class RoomMarkerMapDialog(QDialog):
                 pass
         super().closeEvent(event)
 
+    def _selected_dictionary_id(self) -> int:
+        return int(self.dictionary_combo.currentData())
+
+    def _refresh_marker_id_range(self) -> None:
+        count = int(cv2.aruco.getPredefinedDictionary(self._selected_dictionary_id()).bytesList.shape[0])
+        self.anchor_id.setMaximum(count - 1)
+        self.anchor_id.setValue(min(self.anchor_id.value(), count - 1))
+
     def _append_row(self, marker_id=0, size=0.20, x=0.0, y=0.0, z=1.2,
                     roll=0.0, pitch=0.0, yaw=0.0):
         row = self.table.rowCount()
@@ -174,7 +207,8 @@ class RoomMarkerMapDialog(QDialog):
             self.table.item(row, 0).text()
             for row in range(self.table.rowCount()) if self.table.item(row, 0)
         }
-        marker_id = next((value for value in range(50) if str(value) not in used), 0)
+        count = int(cv2.aruco.getPredefinedDictionary(self._selected_dictionary_id()).bytesList.shape[0])
+        marker_id = next((value for value in range(count) if str(value) not in used), 0)
         self._append_row(marker_id)
 
     def _remove_marker(self):
@@ -202,7 +236,7 @@ class RoomMarkerMapDialog(QDialog):
                     position_m=tuple(float(value) for value in values[2:5]),
                     rotation_deg=tuple(float(value) for value in values[5:8]),
                 ))
-            room = RoomMap(self.name_edit.text().strip(), tuple(markers))
+            room = RoomMap(self.name_edit.text().strip(), tuple(markers), dictionary_id=self._selected_dictionary_id())
             save_room_map(room, self.path)
         except (ValueError, TypeError, OSError, AttributeError) as error:
             QMessageBox.warning(self, "Invalid room marker map", str(error))
