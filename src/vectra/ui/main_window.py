@@ -1002,11 +1002,23 @@ class MainWindow(QMainWindow):
         self.imu_rate_label.setText(
             f"{snapshot['packet_rate_hz']:.0f} packets/s · {snapshot['packets_received']} total"
         )
-        self.imu_transport_label.setText(
-            f"VMC OSC UDP {receiver.address[0]}:{receiver.address[1]} · "
-            f"last packet {age:.1f}s ago · skeleton "
-            f"{'present' if snapshot['skeleton_present'] else 'not reported'}"
-        )
+        if not mapped_trackers:
+            received_names = ", ".join(list(trackers)[:6]) or "none"
+            self.imu_transport_label.setText(
+                f"VMC OSC UDP {receiver.address[0]}:{receiver.address[1]} · "
+                f"connected, but no supported FBT tracker labels found. "
+                f"Received: {received_names}"
+            )
+        elif calibrated_count == 0:
+            self.imu_transport_label.setText(
+                f"VMC OSC UDP {receiver.address[0]}:{receiver.address[1]} · "
+                f"{len(mapped_trackers)} supported tracker(s) · press Calibrate Neutral Pose"
+            )
+        else:
+            self.imu_transport_label.setText(
+                f"VMC OSC UDP {receiver.address[0]}:{receiver.address[1]} · "
+                f"{calibrated_count} calibrated tracker(s) · last packet {age:.1f}s ago"
+            )
         preferred_names = ("waist", "hip", "hips", "pelvis", "chest")
         pose = None
         for preferred in preferred_names:
