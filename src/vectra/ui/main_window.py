@@ -292,19 +292,6 @@ class MainWindow(QMainWindow):
         model_name = POSE_ENGINES[self._selected_pose_engine]
         model_state = "Loaded" if self._pose_model_loaded else "Not loaded"
         tracked = len(self._last_live_trackers)
-        self.inspector_labels["session"].setText(
-            f"State: {self._tracking_state} · Cameras streaming: {connected}/{camera_total}"
-        )
-        self.inspector_labels["calibration"].setText(
-            f"Cameras calibrated: {calibrated} · Profile: {profile_name}"
-        )
-        self.inspector_labels["tracking"].setText(
-            f"Pose model: {model_state} · {model_name} · Tracked persons: {tracked}"
-        )
-        self.inspector_labels["filter"].setText(
-            "One-Euro filter: Active" if self._filter_active
-            else "One-Euro filter: Waiting for reconstructed pose data"
-        )
         osc_state = "Running" if self.runtime.osc.enabled else "Stopped"
         values = {
             "session": f"State: {self._tracking_state} · Cameras streaming: {connected}/{camera_total}",
