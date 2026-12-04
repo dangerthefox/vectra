@@ -4,8 +4,8 @@ import json
 import os
 import ssl
 import time
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
@@ -20,25 +20,26 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QLineEdit,
     QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QSpinBox,
-    QSlider,
-    QTextEdit,
     QSizePolicy,
+    QSlider,
+    QSpinBox,
     QSplitter,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 from loguru import logger
 
+from vectra.calibration.profile import load_profile
 from vectra.cameras.manager import CameraManager
 from vectra.cameras.network import (
     NetworkCameraProfile,
@@ -49,16 +50,15 @@ from vectra.cameras.network import (
 from vectra.cameras.preview import CameraPreviewWorker
 from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
-from vectra.runtime import DemoTrackingRuntime
-from vectra.calibration.profile import load_profile
 from vectra.imu import SlimeVRVMCReceiver
-from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 from vectra.pose.multicam import MultiCameraPoseEngine
+from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 from vectra.pose.worker import PoseTrackingWorker
-from vectra.ui.viewport3d import create_viewport
-from vectra.ui.popout import CameraPopoutWindow
+from vectra.runtime import DemoTrackingRuntime
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
 from vectra.ui.extrinsics_dialog import ExtrinsicsWizardDialog
+from vectra.ui.popout import CameraPopoutWindow
+from vectra.ui.viewport3d import create_viewport
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
