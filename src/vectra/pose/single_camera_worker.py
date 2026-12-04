@@ -68,6 +68,7 @@ class SingleCameraPoseWorker(QThread):
                             "confidence": float(getattr(best, "confidence", 0.0)),
                             "inference_ms": elapsed_ms,
                             "sequence": sequence,
+                            "frame_size": (int(frame.shape[1]), int(frame.shape[0])),
                         })
                     else:
                         self.pose_ready.emit({
@@ -75,6 +76,7 @@ class SingleCameraPoseWorker(QThread):
                             "confidence": 0.0,
                             "inference_ms": elapsed_ms,
                             "sequence": sequence,
+                            "frame_size": (int(frame.shape[1]), int(frame.shape[0])),
                         })
                     now = time.monotonic()
                     if now - last_report >= 1.0:
