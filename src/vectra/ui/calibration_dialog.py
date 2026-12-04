@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-    QProgressBar, QVBoxLayout
+    QProgressBar, QVBoxLayout, QDoubleSpinBox
 )
 
 from vectra.calibration.charuco import ArucoMarkerConfig, ArucoMarkerCalibrationSession
@@ -39,7 +39,20 @@ class CalibrationWizardDialog(QDialog):
         self.connection_status=QLabel("Connecting to camera…")
         self.connection_status.setStyleSheet("color:#9aa7b8;font-weight:600;")
         layout.addWidget(self.connection_status)
-        self.status=QLabel("Show the single ArUco marker clearly. Marker ID 0 · 4x4_50 dictionary · 20 cm physical side length. Capture at least 10 views with varied tilt, distance, and position.")
+        marker_row = QHBoxLayout()
+        marker_row.addWidget(QLabel("Black marker square side length:"))
+        self.marker_length_input = QDoubleSpinBox()
+        self.marker_length_input.setRange(1.0, 100.0)
+        self.marker_length_input.setDecimals(2)
+        self.marker_length_input.setSingleStep(0.5)
+        self.marker_length_input.setSuffix(" in")
+        self.marker_length_input.setValue(20.0)
+        self.marker_length_input.setToolTip("Measure the black square itself, outside edge to outside edge.")
+        self.marker_length_input.valueChanged.connect(self._update_marker_length)
+        marker_row.addWidget(self.marker_length_input)
+        marker_row.addStretch(1)
+        layout.addLayout(marker_row)
+        self.status=QLabel("Show the complete ArUco marker clearly. ID 0 · DICT_4X4_50. Capture at least 10 varied views.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.detection_status=QLabel("Single-marker detection: waiting for frames")
@@ -50,7 +63,7 @@ class CalibrationWizardDialog(QDialog):
         self.progress.setValue(0)
         self.progress.setFormat("Calibration views: %v / 10 minimum")
         layout.addWidget(self.progress)
-        self.sample_details=QLabel("No views captured · Minimum 10 views · Print marker square at exactly 20 cm · Keep camera resolution unchanged")
+        self.sample_details=QLabel("No views captured · Minimum 10 distinct views · Keep camera resolution unchanged")
         self.sample_details.setWordWrap(True)
         self.sample_details.setStyleSheet("color:#8793a3;")
         layout.addWidget(self.sample_details)
@@ -77,12 +90,28 @@ class CalibrationWizardDialog(QDialog):
         self.worker = preview_worker or CameraPreviewWorker(
             source, self, sha256_fingerprint=sha256_fingerprint
         )
-        self.worker.frame_ready.connect(self.show_frame)
+        # Process raw frames in the GUI thread so marker detection and preview
+        # updates are safe. Connect before starting an owned worker; an existing
+        # main-window preview worker can be connected immediately as well.
         self.worker.raw_frame_ready.connect(self.store_frame)
         self.worker.error_occurred.connect(self.show_error)
         self.worker.connection_changed.connect(self.connection_status.setText)
         if self._owns_worker:
             self.worker.start()
+
+    def _update_marker_length(self, inches: float) -> None:
+        """Keep the printable marker dimensions aligned with the measured target."""
+        current = self.session.config
+        self.session.config = ArucoMarkerConfig(
+            marker_length=float(inches) / 39.37007874015748,
+            marker_id=current.marker_id,
+            dictionary_id=current.dictionary_id,
+        )
+        self.session._object_points = self.session.config.object_corners()
+        self.status.setText(
+            f"Marker size set to {float(inches):.2f} in. Measure the black square itself, "
+            "outside edge to outside edge; keep this setting for the matching extrinsics wizard."
+        )
 
     def store_frame(self, frame) -> None:
         self._last_frame=frame
@@ -142,8 +171,8 @@ class CalibrationWizardDialog(QDialog):
             if count < self.session.minimum_views else f"Calibration views: {count} · ready to solve"
         )
         self.sample_details.setText(
-            f"{count} accepted views · Latest detection: {self._last_corner_count} matching marker · "
-            "Move and tilt the marker between captures; avoid repeating the same view."
+            f"{count} accepted distinct views · Latest detection: {self._last_corner_count} matching marker · "
+            "Move the marker to a new image position and change its tilt/distance between captures."
         )
         self.solve_button.setEnabled(count >= self.session.minimum_views)
         self.clear_button.setEnabled(count > 0)
@@ -201,7 +230,10 @@ class CalibrationWizardDialog(QDialog):
         except OSError as error:
             QMessageBox.critical(self,"Could not save marker",str(error))
             return
-        self.status.setText(f"Printable marker saved: {destination}. Print the black marker square exactly 20 cm wide.")
+        self.status.setText(
+            f"Printable marker saved: {destination}. Print the black square at "
+            f"exactly {self.marker_length_input.value():.2f} in wide."
+        )
 
     def solve(self) -> None:
         try:
@@ -232,7 +264,6 @@ class CalibrationWizardDialog(QDialog):
 
     def closeEvent(self,event) -> None:
         for signal, slot in (
-            (self.worker.frame_ready, self.show_frame),
             (self.worker.raw_frame_ready, self.store_frame),
             (self.worker.error_occurred, self.show_error),
             (self.worker.connection_changed, self.connection_status.setText),

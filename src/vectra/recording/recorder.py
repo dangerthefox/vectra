@@ -27,10 +27,21 @@ class MotionRecorder:
         self._stream.write(json.dumps({"type":"vectra_take","version":1,"started_unix":time.time()})+"\n")
         return self.path
 
-    def write(self, joints: dict[str,list[float]], timestamp: float | None = None) -> None:
+    def write(
+        self,
+        joints: dict[str, list[float]],
+        timestamp: float | None = None,
+        rotations: dict[str, list[float]] | None = None,
+    ) -> None:
         if not self.recording:
             return
-        row = {"type":"frame","time":float(timestamp if timestamp is not None else time.monotonic()),"joints":joints}
+        row = {
+            "type": "frame",
+            "time": float(timestamp if timestamp is not None else time.monotonic()),
+            "joints": joints,
+        }
+        if rotations:
+            row["rotations"] = rotations
         self._stream.write(json.dumps(row,separators=(",",":"))+"\n")
         self.frames += 1
 
@@ -46,10 +57,30 @@ class MotionRecorder:
         frames = load_take(self.path) if self.path else []
         destination = Path(path); destination.parent.mkdir(parents=True,exist_ok=True)
         names = sorted({name for frame in frames for name in frame["joints"]})
-        with destination.open("w",newline="",encoding="utf-8") as stream:
-            writer = csv.writer(stream); writer.writerow(["time"]+[f"{n}_{axis}" for n in names for axis in "xyz"])
+        has_rotations = any(frame.get("rotations") for frame in frames)
+        with destination.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.writer(stream)
+            header = ["time"] + [f"{name}_{axis}" for name in names for axis in "xyz"]
+            if has_rotations:
+                header += [
+                    f"{name}_rotation_{axis}"
+                    for name in names for axis in ("z", "x", "y")
+                ]
+            writer.writerow(header)
             for frame in frames:
-                writer.writerow([frame["time"]]+[coordinate for name in names for coordinate in frame["joints"].get(name,[None,None,None])])
+                row = [frame["time"]]
+                row += [
+                    coordinate
+                    for name in names
+                    for coordinate in frame["joints"].get(name, [None, None, None])
+                ]
+                if has_rotations:
+                    row += [
+                        coordinate
+                        for name in names
+                        for coordinate in frame.get("rotations", {}).get(name, [None, None, None])
+                    ]
+                writer.writerow(row)
         return destination
 
     def export_bvh(self, path: str | Path) -> Path:
@@ -66,8 +97,14 @@ class MotionRecorder:
         for frame in frames:
             row=[]
             for name in names:
-                pos=frame["joints"].get(name,[0,0,0])
-                row += [str(float(v)) for v in pos] + ["0", "0", "0"] if name=="hip" else ["0", "0", "0"]
+                pos = frame["joints"].get(name, [0, 0, 0])
+                rotation = frame.get("rotations", {}).get(name, [0, 0, 0])
+                row += (
+                    [str(float(value)) for value in pos]
+                    + [str(float(value)) for value in rotation]
+                    if name == "hip"
+                    else [str(float(value)) for value in rotation]
+                )
             lines.append(" ".join(row))
         destination.write_text("\n".join(lines)+"\n",encoding="utf-8")
         return destination

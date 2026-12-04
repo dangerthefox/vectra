@@ -4,6 +4,9 @@ from dataclasses import dataclass
 import math
 import time
 import numpy as np
+from pathlib import Path
+
+from vectra.pose.model_assets import ensure_yolo11n_pose
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +30,10 @@ class PoseEstimator:
             from ultralytics import YOLO
         except ImportError as error:
             raise RuntimeError("Install pose support with: python -m pip install -e '.[pose]'") from error
-        self._model = YOLO(self.model_name)
+        model_path = Path(self.model_name).expanduser()
+        if not model_path.is_file() and model_path.name == "yolo11n-pose.pt":
+            ensure_yolo11n_pose(model_path)
+        self._model = YOLO(str(model_path) if model_path.is_file() else self.model_name)
 
     def infer(self, frame: np.ndarray) -> list[PoseResult]:
         if self._model is None:

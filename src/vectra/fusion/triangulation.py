@@ -81,56 +81,87 @@ def triangulate_skeleton(observations: dict[str, list[CameraObservation]], min_c
             if report is not None:
                 report[name] = item
             continue
-        rows = []
-        for obs in usable:
-            x, y = obs.point
-            p = np.asarray(obs.projection, dtype=float)
-            weight = np.sqrt(max(obs.confidence, 1e-6))
-            rows.extend([weight * (x * p[2] - p[0]), weight * (y * p[2] - p[1])])
-        try:
-            _, _, vt = np.linalg.svd(np.asarray(rows), full_matrices=False)
-        except np.linalg.LinAlgError:
-            item["reason"] = "svd_failed"
+        def solve_point(selected_views):
+            rows = []
+            for obs in selected_views:
+                x, y = obs.point
+                projection = np.asarray(obs.projection, dtype=float)
+                weight = np.sqrt(max(obs.confidence, 1e-6))
+                rows.extend([
+                    weight * (x * projection[2] - projection[0]),
+                    weight * (y * projection[2] - projection[1]),
+                ])
+            try:
+                _u, _s, vt = np.linalg.svd(np.asarray(rows), full_matrices=False)
+            except np.linalg.LinAlgError:
+                return None
+            homogeneous = vt[-1]
+            if abs(homogeneous[3]) < 1e-10:
+                return None
+            point = homogeneous[:3] / homogeneous[3]
+            return point if np.all(np.isfinite(point)) else None
+
+        xyz = solve_point(usable)
+        if xyz is None:
+            item["reason"] = "svd_failed_or_point_at_infinity"
             if report is not None:
                 report[name] = item
             continue
-        h = vt[-1]
-        if abs(h[3]) < 1e-10:
-            item["reason"] = "point_at_infinity"
-            if report is not None:
-                report[name] = item
-            continue
-        xyz = h[:3] / h[3]
-        if not np.all(np.isfinite(xyz)):
-            item["reason"] = "non_finite_3d_point"
-            if report is not None:
-                report[name] = item
-            continue
-        point_residuals = {}
-        behind = []
-        for obs in usable:
-            projected = np.asarray(obs.projection) @ np.r_[xyz, 1.0]
-            if projected[2] <= 1e-9:
-                behind.append(obs.camera_id)
-                continue
-            predicted = projected[:2] / projected[2]
-            point_residuals[obs.camera_id] = float(np.linalg.norm(predicted - obs.point))
+
+        def measure(point, selected_views):
+            errors = {}
+            behind = []
+            for obs in selected_views:
+                projected = np.asarray(obs.projection) @ np.r_[point, 1.0]
+                if projected[2] <= 1e-9:
+                    behind.append(obs.camera_id)
+                    continue
+                predicted = projected[:2] / projected[2]
+                errors[obs.camera_id] = float(np.linalg.norm(predicted - obs.point))
+            return errors, behind
+
+        point_residuals, behind = measure(xyz, usable)
         if behind:
             item["reason"] = "behind_camera"
             item["behind_cameras"] = behind
             if report is not None:
                 report[name] = item
             continue
+        inlier_views = list(usable)
         rms = float(np.sqrt(np.mean(np.square(list(point_residuals.values())))))
-        item["reprojection_error_px"] = {k: round(v, 2) for k, v in point_residuals.items()}
+        # With three or more views, reject one grossly inconsistent observation
+        # only when the remaining views independently form a valid 3D solution.
+        if len(usable) >= 3 and rms > max_reprojection_error:
+            worst_camera = max(point_residuals, key=point_residuals.get)
+            candidate_views = [o for o in usable if o.camera_id != worst_camera]
+            if len(candidate_views) >= 2:
+                candidate_xyz = solve_point(candidate_views)
+                if candidate_xyz is not None:
+                    candidate_errors, candidate_behind = measure(candidate_xyz, candidate_views)
+                    candidate_rms = (
+                        float(np.sqrt(np.mean(np.square(list(candidate_errors.values())))))
+                        if candidate_errors else float("inf")
+                    )
+                    if not candidate_behind and candidate_rms <= max_reprojection_error:
+                        item["rejected_views"] = {
+                            worst_camera: round(point_residuals[worst_camera], 2)
+                        }
+                        xyz = candidate_xyz
+                        inlier_views = candidate_views
+                        point_residuals, _ = measure(xyz, usable)
+                        rms = candidate_rms
+        item["reprojection_error_px"] = {
+            camera: round(error, 2) for camera, error in point_residuals.items()
+        }
         item["rms_reprojection_error_px"] = round(rms, 2)
+        item["inlier_views"] = len(inlier_views)
         if rms > max_reprojection_error:
             item["reason"] = "reprojection_error_too_high"
             if report is not None:
                 report[name] = item
             continue
         joints[name] = xyz.tolist()
-        confidence[name] = float(np.mean([o.confidence for o in usable]))
+        confidence[name] = float(np.mean([o.confidence for o in inlier_views]))
         residuals[name] = rms
         item["reason"] = "accepted"
         if report is not None:

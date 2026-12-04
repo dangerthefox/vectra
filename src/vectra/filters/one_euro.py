@@ -59,6 +59,20 @@ class FilteredSkeleton:
             output[name] = filt(position, timestamp).tolist()
         return output
 
+    def set_parameters(
+        self, *, min_cutoff: float | None = None, beta: float | None = None
+    ) -> None:
+        """Update live filter parameters for existing and future joint filters."""
+        next_cutoff = self.min_cutoff if min_cutoff is None else float(min_cutoff)
+        next_beta = self.beta if beta is None else float(beta)
+        if next_cutoff <= 0 or next_beta < 0:
+            raise ValueError("Minimum cutoff must be positive and beta cannot be negative.")
+        self.min_cutoff = next_cutoff
+        self.beta = next_beta
+        for filt in self._filters.values():
+            filt.min_cutoff = next_cutoff
+            filt.beta = next_beta
+
     def reset(self) -> None:
         for filt in self._filters.values():
             filt.reset()

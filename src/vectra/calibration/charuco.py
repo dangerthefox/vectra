@@ -136,7 +136,16 @@ class ArucoMarkerCalibrationSession:
         if ids is None:
             return 0
         self._image_size = size
-        self._image_points.append(np.asarray(corners[0], dtype=np.float32).reshape(4, 2))
+        points = np.asarray(corners[0], dtype=np.float32).reshape(4, 2)
+        diagonal = float(np.hypot(width, height))
+        for previous in self._image_points:
+            displacement = float(np.mean(np.linalg.norm(points - previous, axis=1)))
+            if displacement / diagonal < 0.015:
+                raise ValueError(
+                    "This marker view is too similar to a previous capture. "
+                    "Move it to a different part of the image and change its tilt or distance."
+                )
+        self._image_points.append(points)
         return 1
 
     def clear(self) -> None:
