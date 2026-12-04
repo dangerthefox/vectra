@@ -1596,6 +1596,15 @@ class MainWindow(QMainWindow):
             f"Thresholds: confidence >= {thresholds.get('min_confidence', 0.2):.2f} · "
             f"reprojection <= {thresholds.get('max_reprojection_error_px', 12.0):.1f}px",
         ]
+        room_localization = result.get("room_localization", {})
+        if room_localization:
+            lines.append("\\nROOM-MAP CAMERA LOCALIZATION:")
+            for camera_id, detail in room_localization.items():
+                lines.append(
+                    f"{camera_id}: {detail.get('status')} · markers={detail.get('markers_used', detail.get('visible_markers', 0))} · "
+                    f"reprojection={detail.get('reprojection_error_px', '—')}px · "
+                    f"position={detail.get('camera_position_m', '—')}"
+                )
         for camera_id, timing in sync.get("arrival_intervals", {}).items():
             lines.append(
                 f"\\n{camera_id} timing: median interval={timing.get('interval_median_ms')} ms · "

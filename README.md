@@ -143,3 +143,8 @@ The Vectra logo is stored at `src/vectra/assets/branding/vectra-logo.webp` and i
 ## Game relay
 
 Enable **Roblox / HTTP JSON relay** in the inspector to publish the latest tracker positions at `http://127.0.0.1:8765/skeleton`. The relay binds to loopback by default and is intended for local testing; it has no authentication, so do not expose it directly to the public internet. See [the Roblox HttpService example](docs/roblox_http_client.server.luau) for a simple rig-part consumer. For multi-machine access, use a secured network tunnel or authenticated HTTPS reverse proxy.
+
+
+## Room-mapped multi-camera tracking (early implementation)
+
+Create a fixed room map from at least three visible, uniquely numbered ArUco 4x4_50 markers using **Room Markers · Auto-Localization Setup**. Keep the markers fixed and ensure every tracking camera can see at least three of the mapped markers when it starts. Then choose **Start Room-Mapped 3D Tracking · Multi-Camera** to localize the connected live cameras and triangulate pose joints from two or more views. The first implementation estimates a 70-degree horizontal field of view and zero lens distortion; it removes the need for manually solved camera extrinsics but does not replace accurate intrinsic calibration. Camera localization is cached because the cameras are assumed to remain fixed. Repositioning a camera requires restarting the tracking worker. Three-view triangulation can reject a single grossly inconsistent view when the other views agree.
