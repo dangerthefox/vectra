@@ -54,6 +54,7 @@ from vectra.calibration.profile import load_profile
 from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
+from vectra.imu import SlimeVRVMCReceiver
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
@@ -105,6 +106,10 @@ class MainWindow(QMainWindow):
         self._network_by_url: dict[str, NetworkCameraProfile] = {}
         self._camera_empty: QLabel | None = None
         self.runtime = DemoTrackingRuntime()
+        self._slimevr_receiver: SlimeVRVMCReceiver | None = None
+        self._imu_status_timer = QTimer(self)
+        self._imu_status_timer.setInterval(250)
+        self._imu_status_timer.timeout.connect(self._refresh_imu_status)
         self._record_path = None
         self._pose_worker: PoseTrackingWorker | None = None
         self._tracking_monitor: QDialog | None = None
@@ -158,6 +163,8 @@ class MainWindow(QMainWindow):
         self._playback_timer.timeout.connect(self._playback_tick)
         self._build_workspace()
         self._refresh_inspector()
+        self._start_imu_receiver()
+        self._imu_status_timer.start()
         self.statusBar().showMessage("Ready · Empty camera workspace")
 
     def _build_workspace(self) -> None:
@@ -438,46 +445,55 @@ class MainWindow(QMainWindow):
             group_layout.addWidget(detail)
             layout.addWidget(group)
 
-        imu_group, imu_layout = make_panel("IMU TRACKER")
-        imu_status = QLabel("●  VECTRA BRIDGE NOT CONNECTED")
+        imu_group, imu_layout = make_panel("IMU TRACKER · SLIMEVR")
+        imu_status = QLabel("●  STARTING VMC LISTENER")
         imu_status.setObjectName("Muted")
         imu_status.setStyleSheet("color: #e5a84b; font-weight: 700;")
         self.imu_status_label = imu_status
         imu_layout.addWidget(imu_status)
         imu_form = QFormLayout()
-        self.imu_device_label = muted("ESP32 DevKit V1 · LSM6DS3")
-        imu_form.addRow("Device", self.imu_device_label)
+        self.imu_device_label = muted("SlimeVR Server · ESP32 / LSM6DS3")
+        imu_form.addRow("Source", self.imu_device_label)
         self.imu_transport_label = muted(
-            "Waiting for an inbound IMU receiver. SlimeVR Server currently runs separately."
+            "VMC OSC · enable Settings → OSC → VMC in SlimeVR; "
+            "send to 127.0.0.1 on port 39539."
         )
         imu_form.addRow("Transport", self.imu_transport_label)
+        self.imu_port_spin = QSpinBox()
+        self.imu_port_spin.setRange(1, 65535)
+        self.imu_port_spin.setValue(39539)
+        self.imu_port_spin.setToolTip("Must match SlimeVR Server → Settings → OSC → VMC → Port Out.")
+        imu_form.addRow("Listen port", self.imu_port_spin)
         self.imu_yaw_label = muted("—")
         self.imu_pitch_label = muted("—")
         self.imu_roll_label = muted("—")
         imu_form.addRow("Yaw", self.imu_yaw_label)
         imu_form.addRow("Pitch", self.imu_pitch_label)
         imu_form.addRow("Roll", self.imu_roll_label)
-        self.imu_rate_label = muted("—")
-        imu_form.addRow("Update rate", self.imu_rate_label)
+        self.imu_rate_label = muted("Waiting for VMC packets")
+        imu_form.addRow("Packet rate", self.imu_rate_label)
         imu_layout.addLayout(imu_form)
+        self.imu_connect_button = QPushButton("Stop Receiver")
+        self.imu_connect_button.clicked.connect(self._toggle_imu_receiver)
+        imu_layout.addWidget(self.imu_connect_button)
         imu_actions = QHBoxLayout()
         self.imu_calibrate_button = QPushButton("Calibrate")
         self.imu_calibrate_button.setEnabled(False)
         self.imu_calibrate_button.setToolTip(
-            "Available after Vectra receives live IMU orientation data."
+            "VMC reception is active; orientation calibration/fusion is a separate next step."
         )
         imu_actions.addWidget(self.imu_calibrate_button)
         self.imu_reset_button = QPushButton("Reset Orientation")
         self.imu_reset_button.setEnabled(False)
         self.imu_reset_button.setToolTip(
-            "Available after Vectra receives live IMU orientation data."
+            "Orientation reset is not yet wired to the camera/IMU fusion solver."
         )
         imu_actions.addWidget(self.imu_reset_button)
         imu_layout.addLayout(imu_actions)
         self.imu_fusion_checkbox = QCheckBox("Use IMU orientation in skeleton fusion")
         self.imu_fusion_checkbox.setEnabled(False)
         self.imu_fusion_checkbox.setToolTip(
-            "Fusion will be enabled once the Vectra IMU receiver and calibration are implemented."
+            "The VMC stream is received and displayed; fusion mapping is not enabled yet."
         )
         imu_layout.addWidget(self.imu_fusion_checkbox)
         layout.addWidget(imu_group)
@@ -824,6 +840,114 @@ class MainWindow(QMainWindow):
         frame = getattr(self.viewport_widget, "frame_skeleton", None)
         if callable(frame):
             frame()
+
+    def _start_imu_receiver(self) -> None:
+        """Listen for SlimeVR's VMC OSC output on the configured UDP port."""
+        if self._slimevr_receiver is not None and self._slimevr_receiver.running:
+            return
+        receiver = SlimeVRVMCReceiver(port=self.imu_port_spin.value())
+        try:
+            host, port = receiver.start()
+        except OSError as error:
+            self._slimevr_receiver = None
+            self.imu_status_label.setText("●  VMC LISTENER FAILED")
+            self.imu_status_label.setStyleSheet("color: #f87171; font-weight: 700;")
+            self.imu_transport_label.setText(
+                f"Could not bind UDP {self.imu_port_spin.value()}: {error}. "
+                "Close any other app using this port, then retry."
+            )
+            self.imu_connect_button.setText("Retry Receiver")
+            self.statusBar().showMessage("SlimeVR VMC listener failed · check UDP port")
+            logger.exception("Could not start SlimeVR VMC receiver")
+            return
+        self._slimevr_receiver = receiver
+        self.imu_connect_button.setText("Stop Receiver")
+        self.imu_status_label.setText("●  LISTENING · WAITING FOR SLIMEVR")
+        self.imu_status_label.setStyleSheet("color: #e5a84b; font-weight: 700;")
+        self.imu_transport_label.setText(
+            f"VMC OSC UDP · listening on {host}:{port}. In SlimeVR set VMC Enable, "
+            f"Network Address 127.0.0.1 and Port Out {port}."
+        )
+        self.statusBar().showMessage(f"SlimeVR VMC receiver listening · UDP {host}:{port}")
+
+    def _stop_imu_receiver(self) -> None:
+        receiver = self._slimevr_receiver
+        self._slimevr_receiver = None
+        if receiver is not None:
+            receiver.close()
+        self.imu_connect_button.setText("Start Receiver")
+        self.imu_status_label.setText("●  VMC LISTENER STOPPED")
+        self.imu_status_label.setStyleSheet("color: #a1a1aa; font-weight: 700;")
+        self.imu_transport_label.setText("Start the receiver, then enable VMC output in SlimeVR Server.")
+        self.imu_rate_label.setText("—")
+        self.imu_yaw_label.setText("—")
+        self.imu_pitch_label.setText("—")
+        self.imu_roll_label.setText("—")
+
+    def _toggle_imu_receiver(self) -> None:
+        if self._slimevr_receiver is not None and self._slimevr_receiver.running:
+            self._stop_imu_receiver()
+        else:
+            self._start_imu_receiver()
+
+    def _refresh_imu_status(self) -> None:
+        """Refresh the VMC status/readouts from a thread-safe receiver snapshot."""
+        receiver = self._slimevr_receiver
+        if receiver is None or not receiver.running:
+            return
+        snapshot = receiver.snapshot()
+        trackers = snapshot["trackers"]
+        bones = snapshot["bones"]
+        age = snapshot["last_packet_age_s"]
+        if not snapshot["ever_received"]:
+            self.imu_status_label.setText("●  LISTENING · NO VMC DATA")
+            self.imu_status_label.setStyleSheet("color: #e5a84b; font-weight: 700;")
+            self.imu_rate_label.setText("0 packets/s")
+            self.imu_transport_label.setText(
+                f"UDP {receiver.address[0]}:{receiver.address[1]} · waiting for SlimeVR VMC heartbeat. "
+                "Check SlimeVR VMC Enable, Network Address and Port Out."
+            )
+            return
+        if not snapshot["connected"]:
+            self.imu_status_label.setText("●  VMC SIGNAL LOST")
+            self.imu_status_label.setStyleSheet("color: #f87171; font-weight: 700;")
+        else:
+            self.imu_status_label.setText(
+                f"●  CONNECTED · {len(trackers)} TRACKER(S) · {len(bones)} BONES"
+            )
+            self.imu_status_label.setStyleSheet("color: #4ade80; font-weight: 700;")
+        self.imu_rate_label.setText(
+            f"{snapshot['packet_rate_hz']:.0f} packets/s · {snapshot['packets_received']} total"
+        )
+        self.imu_transport_label.setText(
+            f"VMC OSC UDP {receiver.address[0]}:{receiver.address[1]} · "
+            f"last packet {age:.1f}s ago · skeleton "
+            f"{'present' if snapshot['skeleton_present'] else 'not reported'}"
+        )
+        preferred_names = ("waist", "hip", "hips", "pelvis", "chest")
+        pose = None
+        for preferred in preferred_names:
+            pose = next(
+                (value for name, value in trackers.items() if preferred in name.casefold()),
+                None,
+            )
+            if pose is not None:
+                break
+        if pose is None and trackers:
+            pose = next(iter(trackers.values()))
+        if pose is None:
+            for preferred in ("hips", "chest", "spine"):
+                pose = next(
+                    (value for name, value in bones.items() if preferred in name.casefold()),
+                    None,
+                )
+                if pose is not None:
+                    break
+        if pose is not None:
+            yaw, pitch, roll = pose["euler_ypr_deg"]
+            self.imu_yaw_label.setText(f"{yaw:+.1f}°")
+            self.imu_pitch_label.setText(f"{pitch:+.1f}°")
+            self.imu_roll_label.setText(f"{roll:+.1f}°")
 
     def _set_filter_min_cutoff(self, value: float) -> None:
         self.runtime.filters.set_parameters(min_cutoff=value)
@@ -1824,6 +1948,10 @@ class MainWindow(QMainWindow):
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self._playback_timer.stop()
+        self._imu_status_timer.stop()
+        if self._slimevr_receiver is not None:
+            self._slimevr_receiver.close()
+            self._slimevr_receiver = None
         for window in tuple(self._camera_popouts.values()):
             window.close()
         self._camera_popouts.clear()
