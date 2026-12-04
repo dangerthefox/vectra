@@ -108,6 +108,10 @@ class MainWindow(QMainWindow):
         self.runtime = DemoTrackingRuntime()
         self._slimevr_receiver: SlimeVRVMCReceiver | None = None
         self._imu_only_mode = False
+        self._uncalibrated_worker = None
+        self._uncalibrated_source = None
+        self._uncalibrated_packet_slot = None
+        self._uncalibrated_started_preview = False
         self._slimevr_calibration_path = config.config_dir / "slimevr_vmc_calibration.json"
         self._slimevr_port_settings = config.config_dir / "slimevr_vmc_port.txt"
         self._imu_status_timer = QTimer(self)
@@ -578,6 +582,18 @@ class MainWindow(QMainWindow):
         self.start_button.clicked.connect(self._toggle_live_pose)
         self.live_pose_button = self.start_button
         layout.addWidget(self.start_button)
+        self.camera_uncalibrated_button = QPushButton(
+            "Start Camera Tracking · No Calibration (2D)"
+        )
+        self.camera_uncalibrated_button.setToolTip(
+            "Run pose detection on one live camera without intrinsics or extrinsics. "
+            "Displays an image-space 2D pose only; it cannot produce world-space 3D, "
+            "depth, calibrated FBT positions, or reliable multi-camera fusion."
+        )
+        self.camera_uncalibrated_button.clicked.connect(
+            self._toggle_uncalibrated_camera_tracking
+        )
+        layout.addWidget(self.camera_uncalibrated_button)
         self.imu_only_button = QPushButton("Start IMU-Only Mode · No Camera Calibration")
         self.imu_only_button.setToolTip(
             "Run a waist-orientation monitor using SlimeVR without loading camera calibration. "
@@ -859,6 +875,204 @@ class MainWindow(QMainWindow):
         frame = getattr(self.viewport_widget, "frame_skeleton", None)
         if callable(frame):
             frame()
+
+    def _toggle_uncalibrated_camera_tracking(self) -> None:
+        """Run image-space pose detection from one camera without calibration."""
+        if self._uncalibrated_worker is not None:
+            worker = self._uncalibrated_worker
+            if worker.isRunning():
+                if self._uncalibrated_source is not None and self._uncalibrated_packet_slot is not None:
+                    preview = self._preview_workers.get(self._uncalibrated_source)
+                    if preview is not None:
+                        try:
+                            preview.frame_packet_ready.disconnect(self._uncalibrated_packet_slot)
+                        except (RuntimeError, TypeError):
+                            pass
+                self._uncalibrated_packet_slot = None
+                worker.stop()
+                self.camera_uncalibrated_button.setText("Stopping camera pose…")
+                self.camera_uncalibrated_button.setEnabled(False)
+                self.statusBar().showMessage("Stopping uncalibrated camera pose detector…")
+                return
+            self._uncalibrated_worker = None
+
+        if self._pose_worker is not None or self._imu_only_mode:
+            QMessageBox.information(
+                self, "Another tracking mode is active",
+                "Stop the current tracking mode before starting uncalibrated camera tracking.",
+            )
+            return
+
+        candidates = []
+        for key in self._camera_cards:
+            if isinstance(key, int):
+                candidates.append(key)
+            elif isinstance(key, str) and key.startswith("network:"):
+                source = key.removeprefix("network:")
+                if "://" in source:
+                    candidates.append(source)
+        if not candidates:
+            QMessageBox.information(
+                self, "No live camera",
+                "Connect or add at least one live USB or network camera first.",
+            )
+            return
+
+        source = candidates[0]
+        preview = self._preview_workers.get(source)
+        started_preview = False
+        if preview is None:
+            self._toggle_preview(source)
+            preview = self._preview_workers.get(source)
+            started_preview = preview is not None
+        if preview is None:
+            QMessageBox.warning(
+                self, "Camera unavailable",
+                "Vectra could not start the selected camera preview. Check its connection and try again.",
+            )
+            return
+
+        try:
+            estimator = create_pose_estimator(
+                self._selected_pose_engine,
+                models_dir=config.models_dir,
+                openpose_root=self._openpose_root,
+                mediapipe_model=self._mediapipe_model_path,
+                yolo_model=self._yolo_model_path,
+                directml_model=self._directml_model_path,
+                directml_device_id=self._directml_device_id,
+            )
+            from vectra.pose.single_camera_worker import SingleCameraPoseWorker
+            worker = SingleCameraPoseWorker(estimator, self)
+        except (OSError, ValueError, RuntimeError, TypeError) as error:
+            QMessageBox.warning(self, "Could not start pose detector", str(error))
+            return
+
+        slot = lambda packet, target=worker: target.submit_frame(packet.frame)
+        preview.frame_packet_ready.connect(slot, Qt.ConnectionType.DirectConnection)
+        worker.pose_ready.connect(self._on_uncalibrated_camera_pose)
+        worker.status_changed.connect(self._on_uncalibrated_camera_status)
+        worker.error_occurred.connect(self._live_pose_error)
+        worker.finished.connect(self._uncalibrated_camera_finished)
+        self._uncalibrated_source = source
+        self._uncalibrated_packet_slot = slot
+        self._uncalibrated_started_preview = started_preview
+        self._uncalibrated_worker = worker
+        self._tracking_state = "Uncalibrated Camera · 2D"
+        self._pose_model_loaded = False
+        self._last_live_trackers = {}
+        self.start_button.setEnabled(False)
+        self.imu_only_button.setEnabled(False)
+        self.camera_uncalibrated_button.setText("Stop Uncalibrated Camera Tracking")
+        self.session_label.setText("●  CAMERA · 2D · UNCALIBRATED")
+        self.viewport_status.setText(
+            "UNCALIBRATED CAMERA TRACKING · IMAGE-SPACE 2D\n"
+            "Loading detector… No calibration file required. This is not 3D tracking."
+        )
+        self._tracking_monitor_message(
+            "UNCALIBRATED CAMERA MODE\n"
+            f"Source: {source}\n"
+            "Pose inference runs on one camera view. No intrinsics/extrinsics, depth, "
+            "world-space positions, or multi-camera triangulation are used."
+        )
+        self._refresh_inspector()
+        worker.start()
+
+    def _on_uncalibrated_camera_status(self, message: str) -> None:
+        self._pose_model_loaded = "ready" in message.casefold()
+        self._tracking_monitor_message(
+            "UNCALIBRATED CAMERA MODE · 2D ONLY\n" + message
+        )
+        self.statusBar().showMessage(message)
+        self._refresh_inspector()
+
+    def _on_uncalibrated_camera_pose(self, result: dict) -> None:
+        keypoints = result.get("keypoints")
+        if keypoints is None:
+            self.viewport_widget.set_skeleton({})
+            self.viewport_status.setText(
+                "UNCALIBRATED CAMERA MODE · NO PERSON DETECTED\n"
+                "Move fully into the camera view and improve lighting."
+            )
+            return
+        preview = self._preview_workers.get(self._uncalibrated_source)
+        frame_size = getattr(preview, "last_frame_size", None) if preview else None
+        if frame_size is None:
+            # Infer a safe aspect-independent projection from the observed points.
+            width = max(1.0, float(max(point[0] for point in keypoints)))
+            height = max(1.0, float(max(point[1] for point in keypoints)))
+        else:
+            width, height = float(frame_size[0]), float(frame_size[1])
+        points = list(keypoints)
+        valid = lambda index: (
+            len(points[index]) >= 3 and float(points[index][2]) >= 0.25
+        )
+        def joint(index):
+            if not valid(index):
+                return None
+            x, y = float(points[index][0]), float(points[index][1])
+            return [(x / width - 0.5) * 1.8, (1.0 - y / height) * 1.8, 0.0]
+        def midpoint(first, second):
+            a, b = joint(first), joint(second)
+            return None if a is None or b is None else [
+                (a[i] + b[i]) / 2.0 for i in range(3)
+            ]
+        mapped = {
+            "head": joint(0),
+            "chest": midpoint(5, 6),
+            "left_elbow": joint(7),
+            "left_hand": joint(9),
+            "right_elbow": joint(8),
+            "right_hand": joint(10),
+            "hip": midpoint(11, 12),
+            "left_knee": joint(13),
+            "left_foot": joint(15),
+            "right_knee": joint(14),
+            "right_foot": joint(16),
+        }
+        skeleton = {name: value for name, value in mapped.items() if value is not None}
+        self.viewport_widget.set_skeleton(skeleton)
+        self.viewport_status.setText(
+            f"UNCALIBRATED CAMERA MODE · 2D IMAGE-SPACE POSE · "
+            f"{len(skeleton)} KEYPOINTS\n"
+            "Approximate camera-view skeleton only · no depth or world-space 3D"
+        )
+        self.tracking_metrics_label.setText(
+            f"2D inference: {result.get('inference_ms', 0.0):.1f} ms · "
+            f"confidence: {result.get('confidence', 0.0):.2f}"
+        )
+        self._tracking_monitor_message(
+            "UNCALIBRATED CAMERA MODE · 2D ONLY\n"
+            f"Detected keypoints: {len(skeleton)} / 11\n"
+            f"Person confidence: {result.get('confidence', 0.0):.2f}\n"
+            f"Inference: {result.get('inference_ms', 0.0):.1f} ms\n"
+            "No camera calibration, depth, metric positions, or 3D reconstruction."
+        )
+
+    def _uncalibrated_camera_finished(self) -> None:
+        worker = self._uncalibrated_worker
+        if worker is not None:
+            worker.wait()
+        self._uncalibrated_worker = None
+        self._uncalibrated_source = None
+        self._uncalibrated_packet_slot = None
+        self._uncalibrated_started_preview = False
+        self.viewport_widget.set_skeleton({})
+        self.viewport_status.setText("Waiting for reconstructed 3D joints…")
+        self.tracking_metrics_label.setText(
+            "FPS: — · inference: — ms · camera skew: — ms"
+        )
+        self._tracking_state = "Idle"
+        self._pose_model_loaded = False
+        self.start_button.setEnabled(True)
+        self.imu_only_button.setEnabled(True)
+        self.camera_uncalibrated_button.setEnabled(True)
+        self.camera_uncalibrated_button.setText(
+            "Start Camera Tracking · No Calibration (2D)"
+        )
+        self.session_label.setText("●  IDLE")
+        self._refresh_inspector()
+        self.statusBar().showMessage("Uncalibrated camera tracking stopped")
 
     def _toggle_imu_only_mode(self) -> None:
         """Start a calibration-free IMU orientation session (not camera FBT)."""
