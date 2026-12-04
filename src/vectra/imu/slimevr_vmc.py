@@ -235,10 +235,13 @@ class SlimeVRVMCReceiver:
 
     def calibrate_orientation(self) -> int:
         """Capture current tracker orientations as neutral reference poses."""
+        now = time.monotonic()
         with self._lock:
             self._orientation_reference = {
                 name: tuple(pose["quaternion_xyzw"])
                 for name, pose in self._trackers.items()
+                if self.map_tracker_name(name) is not None
+                and now - pose["received_at"] <= self.stale_after_s
             }
             return len(self._orientation_reference)
 
@@ -253,13 +256,14 @@ class SlimeVRVMCReceiver:
         Positions are deliberately not returned: the multi-camera solver remains
         authoritative for world-space position while VMC supplies orientation.
         """
+        now = time.monotonic()
         with self._lock:
             trackers = deepcopy(self._trackers)
             references = dict(self._orientation_reference)
         output: dict[str, list[float]] = {}
         for source_name, pose in trackers.items():
             target_name = self.map_tracker_name(source_name)
-            if target_name is None:
+            if target_name is None or now - pose["received_at"] > self.stale_after_s:
                 continue
             current = tuple(pose["quaternion_xyzw"])
             reference = references.get(source_name)
