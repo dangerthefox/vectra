@@ -88,7 +88,7 @@ class RoomMap:
 def save_room_map(room_map: RoomMap, path: str | Path) -> Path:
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(room_map.to_dict(), indent=2) + "\n"
+    payload = json.dumps(room_map.to_dict(), indent=2) + ""
     temporary_name = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -130,7 +130,7 @@ def _rotation_matrix(rotation_deg: tuple[float, float, float]) -> np.ndarray:
     z = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]], dtype=float)
     return z @ y @ x
 
-\n
+
 def _euler_xyz_degrees(rotation: np.ndarray) -> tuple[float, float, float]:
     """Convert a rotation matrix composed as Rz @ Ry @ Rx to XYZ Euler angles."""
     sy = float(np.hypot(rotation[0, 0], rotation[1, 0]))
