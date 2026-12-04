@@ -152,13 +152,11 @@ class SlimeVRVMCReceiver:
         norm = math.sqrt(sum(component * component for component in quaternion))
         if norm < 1e-8:
             return False
-        # SlimeVR's VMC sender converts its right-handed quaternion to
-        # Unity coordinates as (x, y, -z, -w). Convert it back before using
-        # the orientation alongside Vectra's camera-derived skeleton.
-        x, y, z, w = quaternion
-        quaternion = (x, y, -z, -w)
-        converted_norm = math.sqrt(sum(component * component for component in quaternion))
-        quaternion = tuple(component / converted_norm for component in quaternion)
+        # VMC poses are already expressed in Unity coordinates. Vectra's
+        # camera-derived FBT positions are also converted to Unity axes, so
+        # keep the VMC quaternion unchanged rather than converting it back to
+        # SlimeVR's internal right-handed coordinate system.
+        quaternion = tuple(component / norm for component in quaternion)
         pose = {
             "position": position,
             "quaternion_xyzw": quaternion,
