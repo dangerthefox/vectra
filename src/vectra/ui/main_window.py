@@ -2350,6 +2350,18 @@ class MainWindow(QMainWindow):
             worker.stop()
             worker.wait()
             self._pose_worker = None
+        if self._uncalibrated_worker is not None:
+            worker = self._uncalibrated_worker
+            if self._uncalibrated_source is not None and self._uncalibrated_packet_slot is not None:
+                preview = self._preview_workers.get(self._uncalibrated_source)
+                if preview is not None:
+                    try:
+                        preview.frame_packet_ready.disconnect(self._uncalibrated_packet_slot)
+                    except (RuntimeError, TypeError):
+                        pass
+            worker.stop()
+            worker.wait()
+            self._uncalibrated_worker = None
         for index in tuple(self._preview_workers):
             self._stop_preview(index)
         self._playback_timer.stop()
