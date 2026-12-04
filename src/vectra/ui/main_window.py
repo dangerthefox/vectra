@@ -53,8 +53,8 @@ from vectra.config import config
 from vectra.imu import SlimeVRVMCReceiver
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
-from vectra.pose.worker import PoseTrackingWorker
 from vectra.pose.uncalibrated_worker import UncalibratedCameraPoseWorker
+from vectra.pose.worker import PoseTrackingWorker
 from vectra.runtime import DemoTrackingRuntime
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
 from vectra.ui.extrinsics_dialog import ExtrinsicsWizardDialog
@@ -978,7 +978,6 @@ class MainWindow(QMainWindow):
         worker.error_occurred.connect(self._live_pose_error)
         worker.finished.connect(self._uncalibrated_camera_finished)
         self._uncalibrated_worker = worker
-        self._uncalibrated_started_preview = bool(started_sources)
         self._tracking_state = "Uncalibrated Camera · 2D"
         self._pose_model_loaded = False
         self._last_live_trackers = {}
@@ -1086,7 +1085,6 @@ class MainWindow(QMainWindow):
         self._uncalibrated_bboxes.clear()
         self._uncalibrated_diagnostics.clear()
         self._tracking_camera_sources.clear()
-        self._uncalibrated_started_preview = False
         self.viewport_widget.set_skeleton({})
         self.viewport_status.setText("Waiting for reconstructed 3D joints…")
         self.tracking_metrics_label.setText(
