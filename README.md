@@ -79,7 +79,7 @@ Official setup references:
 - Multi-camera shared-marker extrinsics wizard and calibrated projection profile generation
 - Calibrated multi-camera reconstruction with switchable OpenPose, MediaPipe, Ultralytics YOLO and YOLO ONNX/DirectML engines, epipolar-assisted cross-camera person association, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
 - Persistent pose-engine selector and per-engine model / installation configuration
-- VRChat OSC tracker output, optional local HTTP skeleton relay for game clients, IMU UDP input, and JSONL/CSV/BVH take recording/playback
+- VRChat OSC tracker output, optional local HTTP skeleton relay for game clients, SlimeVR VMC OSC input with neutral-pose calibration and tracker-orientation fusion, and JSONL/CSV/BVH take recording/playback
 - Responsive dark studio layout with a scrollable Inspector and dockable OSC Debug Logger
 - Live COCO-17 skeleton and detection-box overlays on camera preview cards
 - Live Tracking Monitor with per-camera detection state, detector IDs, epipolar association error, synchronization drops, 3D reconstruction rejection reasons, inference latency, FPS and camera skew
@@ -91,11 +91,20 @@ Local camera discovery uses OpenCV and may take a few seconds while checking dev
 
 The camera sync monitor compares monotonic frame-arrival timestamps and reports inter-feed skew for active previews. This is a timing diagnostic, not genlock or hardware clock synchronization; camera exposure times and network transport latency are not corrected. Profiles are stored in the per-user Vectra configuration directory (`network_cameras.json`). URLs containing usernames or passwords are therefore stored locally in that file; use dedicated low-privilege camera credentials and protect your Windows user account. Encrypted credential storage is a follow-up security improvement.
 
+
+## SlimeVR orientation input
+
+Vectra can receive SlimeVR Server's VMC OSC output. In Vectra's Inspector, the **IMU Tracker · SlimeVR** panel listens on UDP port **39539** by default. In SlimeVR Server, open **Settings → OSC → VMC**, enable VMC, set **Network Address** to `127.0.0.1`, and set **Port Out** to the same Vectra listen port. SlimeVR's documented VMC Port Out default is 39539; Port In is a different setting and is not used for this connection.
+
+Once tracker packets arrive, Vectra displays the stream status and orientation. Hold a neutral stance and choose **Calibrate Neutral Pose** to capture the current orientations. Enable **Use IMU orientation in skeleton fusion** to use matching SlimeVR tracker rotations for the corresponding Vectra FBT trackers. Camera reconstruction remains authoritative for 3D positions. The fused rotations are sent through Vectra's VRChat OSC output and included in JSONL, CSV, BVH, and HTTP relay frames. **Reset Calibration** clears the saved neutral offsets.
+
+This adapter consumes SlimeVR's VMC OSC output; it does not flash firmware to the ESP32. The ESP32 must already be running compatible SlimeVR firmware and appear as a working tracker in SlimeVR Server. The current fusion maps waist/hip, chest, upper-leg/knee, foot, and upper-arm/elbow tracker roles; it is not a replacement for anatomical inverse kinematics or full-body bone reconstruction.
+
 ## Remaining integration work
 
 1. Hardware-timed synchronization, camera exposure controls, and per-camera person-lock UI
-2. Anatomical IK, bone-length constraints, floor alignment, and production-grade orientation/IMU fusion
-3. Resonite and SlimeVR protocol adapters (current OSC output targets VRChat tracker addresses)
+2. Anatomical IK, bone-length constraints, floor alignment, and production-grade full-skeleton orientation fusion
+3. Resonite protocol adapter (current outbound OSC targets VRChat tracker addresses)
 4. Camera-video/keypoint recording, richer timeline editing, and export validation in target applications
 5. Production security for remote game relays (the included HTTP relay is local-development only)
 
