@@ -114,6 +114,15 @@ def test_tracker_aliases_map_to_existing_vectra_fbt_names():
     assert SlimeVRVMCReceiver.map_tracker_name("Unknown Tracker") is None
 
 
+def test_slimevr_human_namespace_tracker_labels_map_to_fbt():
+    assert SlimeVRVMCReceiver.map_tracker_name("human://HEAD") is None
+    assert SlimeVRVMCReceiver.map_tracker_name("human://CHEST") == "chest"
+    assert SlimeVRVMCReceiver.map_tracker_name("human://WAIST") == "hip"
+    assert SlimeVRVMCReceiver.map_tracker_name("human://LEFT_KNEE") == "left_knee"
+    assert SlimeVRVMCReceiver.map_tracker_name("human://RIGHT_KNEE") == "right_knee"
+    assert SlimeVRVMCReceiver.map_tracker_name("human://LEFT_FOOT") == "left_foot"
+
+
 def test_vmc_bone_quaternions_are_normalized():
     receiver = SlimeVRVMCReceiver(port=39540)
     assert receiver.handle_message(
