@@ -918,7 +918,29 @@ class MainWindow(QMainWindow):
             )
             return
 
-        source = candidates[0]
+        if len(candidates) == 1:
+            source = candidates[0]
+        else:
+            labels = []
+            source_by_label = {}
+            for candidate in candidates:
+                profile = self._network_by_url.get(candidate) if isinstance(candidate, str) else None
+                label = (
+                    profile.name if profile is not None
+                    else f"USB Camera {candidate + 1}" if isinstance(candidate, int)
+                    else str(candidate)
+                )
+                if label in source_by_label:
+                    label = f"{label} · {candidate}"
+                labels.append(label)
+                source_by_label[label] = candidate
+            selected, accepted = QInputDialog.getItem(
+                self, "Choose camera for uncalibrated tracking",
+                "Run image-space pose detection on:", labels, 0, False,
+            )
+            if not accepted:
+                return
+            source = source_by_label[selected]
         preview = self._preview_workers.get(source)
         started_preview = False
         if preview is None:
