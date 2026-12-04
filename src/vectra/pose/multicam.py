@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from vectra.calibration.profile import CalibrationProfile
+from vectra.calibration.room_map import RoomMap, detect_room_markers, localize_camera
 from vectra.fusion.triangulation import CameraObservation, triangulate_skeleton
 from vectra.pose.estimator import PoseEstimator
 from vectra.skeleton.solver import (
@@ -31,16 +32,30 @@ class MultiCameraPoseEngine:
 
     def __init__(
         self,
-        profile: CalibrationProfile,
+        profile: CalibrationProfile | None,
         estimator: PoseModel | None = None,
         min_confidence: float = 0.2,
         max_reprojection_error: float = 12.0,
+        *,
+        room_map: RoomMap | None = None,
+        camera_ids: list[str] | tuple[str, ...] | None = None,
+        approximate_fov_deg: float = 70.0,
     ):
         if not 0.0 <= min_confidence <= 1.0:
             raise ValueError("Minimum keypoint confidence must be in [0, 1].")
         if max_reprojection_error <= 0:
             raise ValueError("Maximum reprojection error must be positive.")
+        if room_map is None and profile is None:
+            raise ValueError("A calibration profile or room marker map is required.")
+        if room_map is not None and (not camera_ids or len(set(camera_ids)) < 2):
+            raise ValueError("Room-mapped tracking requires at least two unique camera IDs.")
+        if not 30.0 <= approximate_fov_deg <= 120.0:
+            raise ValueError("Approximate horizontal field of view must be between 30 and 120 degrees.")
         self.profile = profile
+        self.room_map = room_map
+        self.approximate_fov_deg = float(approximate_fov_deg)
+        self._room_localizations = {}
+        self._room_localization_report = {}
         self.estimator = estimator or PoseEstimator()
         self.min_confidence = float(min_confidence)
         self.max_reprojection_error = float(max_reprojection_error)
@@ -49,7 +64,12 @@ class MultiCameraPoseEngine:
         self.extrinsics: dict[str, np.ndarray] = {}
         self.projections: dict[str, np.ndarray] = {}
 
-        for camera_id, camera in profile.cameras.items():
+        if room_map is not None:
+            self.projections = {
+                camera_id: np.zeros((3, 4), dtype=np.float64)
+                for camera_id in camera_ids
+            }
+        for camera_id, camera in (profile.cameras.items() if profile is not None else ()):
             if camera.rotation_matrix is None or camera.translation_vector is None:
                 continue
             matrix = np.asarray(camera.intrinsics.camera_matrix, dtype=np.float64)
@@ -76,6 +96,8 @@ class MultiCameraPoseEngine:
             raise ValueError(
                 "At least two cameras with saved intrinsics and extrinsics are required."
             )
+        if room_map is not None and profile is not None:
+            raise ValueError("Choose either a saved calibration profile or room-map localization, not both.")
 
     def lock_person(self, camera_id: str, person_id: int) -> None:
         """Lock a detector identity for a camera; never silently switch identities."""
@@ -182,14 +204,75 @@ class MultiCameraPoseEngine:
         errors = (distance_a + distance_b) * 0.5
         return float(np.median(errors)) if np.all(np.isfinite(errors)) else float("inf")
 
+    def _localize_room_cameras(self, frames: dict[str, np.ndarray]) -> None:
+        """Localize fixed cameras once from shared room markers using approximate intrinsics."""
+        if self.room_map is None:
+            return
+        for camera_id, frame in frames.items():
+            if camera_id not in self.projections or camera_id in self._room_localizations:
+                continue
+            if frame is None or frame.ndim not in (2, 3) or frame.size == 0:
+                self._room_localization_report[camera_id] = {"status": "invalid_frame"}
+                continue
+            height, width = frame.shape[:2]
+            focal = width / (2.0 * np.tan(np.deg2rad(self.approximate_fov_deg) / 2.0))
+            matrix = np.array([
+                [focal, 0.0, width / 2.0],
+                [0.0, focal, height / 2.0],
+                [0.0, 0.0, 1.0],
+            ], dtype=np.float64)
+            try:
+                corners, ids, _rejected = detect_room_markers(frame, self.room_map)
+                if len(ids) < 3:
+                    self._room_localization_report[camera_id] = {
+                        "status": "waiting_for_markers", "visible_markers": len(ids),
+                        "required_markers": 3,
+                    }
+                    continue
+                pose = localize_camera(
+                    self.room_map, ids, corners, matrix, np.zeros((5, 1)),
+                    max_reprojection_error_px=8.0,
+                )
+                rotation_translation = np.column_stack((
+                    pose.rotation_world_to_camera,
+                    pose.translation_world_to_camera,
+                ))
+                self.camera_models[camera_id] = (
+                    matrix, np.zeros((5, 1)), (width, height)
+                )
+                self.extrinsics[camera_id] = rotation_translation
+                self.projections[camera_id] = matrix @ rotation_translation
+                self._room_localizations[camera_id] = pose
+                self._room_localization_report[camera_id] = {
+                    "status": "localized",
+                    "markers_used": pose.markers_used,
+                    "inlier_corners": pose.inlier_corners,
+                    "reprojection_error_px": round(pose.reprojection_error_px, 2),
+                    "camera_position_m": [round(float(v), 3) for v in pose.camera_position_world],
+                    "intrinsics": "estimated from configured horizontal FOV",
+                }
+            except (ValueError, RuntimeError, cv2.error) as error:
+                self._room_localization_report[camera_id] = {
+                    "status": "localization_failed", "error": str(error),
+                }
+
     def process_frames(self, frames: dict[str, np.ndarray]) -> dict:
         """Return reconstructed FBT joints, per-joint confidence and diagnostics."""
+        self._localize_room_cameras(frames)
         candidates: dict[str, list[dict]] = {}
         camera_report: dict[str, dict] = {}
         inference_ms = 0.0
 
         for camera_id, frame in frames.items():
             if camera_id not in self.projections:
+                continue
+            if self.room_map is not None and camera_id not in self._room_localizations:
+                room_status = self._room_localization_report.get(camera_id, {"status": "waiting_for_markers"})
+                camera_report[camera_id] = {
+                    **room_status, "detection_count": 0,
+                    "frame_size": [int(frame.shape[1]), int(frame.shape[0])] if frame is not None and getattr(frame, "ndim", 0) >= 2 else None,
+                }
+                candidates[camera_id] = []
                 continue
             if frame is None or frame.ndim not in (2, 3) or frame.size == 0:
                 camera_report[camera_id] = {"status": "invalid_frame", "detection_count": 0}
@@ -376,6 +459,8 @@ class MultiCameraPoseEngine:
             "camera_keypoints": camera_keypoints,
             "camera_bboxes": camera_bboxes,
             "camera_diagnostics": camera_report,
+            "room_localization": dict(self._room_localization_report),
+            "room_map_mode": self.room_map is not None,
             "joint_diagnostics": joint_diagnostics,
             "rejection_counts": reason_counts,
             "pose_engine": getattr(self.estimator, "name", type(self.estimator).__name__),

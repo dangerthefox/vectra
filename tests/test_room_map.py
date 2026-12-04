@@ -100,3 +100,17 @@ def test_auto_map_uses_anchor_marker_as_room_origin():
     assert np.allclose(anchor.position_m, (0, 0, 0))
     assert np.allclose(anchor.rotation_deg, (0, 0, 0))
     assert len(room.markers) == 4
+
+
+def test_room_map_engine_registers_three_camera_streams():
+    from vectra.pose.multicam import MultiCameraPoseEngine
+
+    class StubEstimator:
+        name = "stub"
+
+    engine = MultiCameraPoseEngine(
+        None, estimator=StubEstimator(), room_map=sample_room(),
+        camera_ids=["front", "left", "right"],
+    )
+    assert set(engine.projections) == {"front", "left", "right"}
+    assert engine.room_map_mode if hasattr(engine, "room_map_mode") else engine.room_map is not None

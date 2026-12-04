@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from loguru import logger
 
 from vectra.calibration.profile import load_profile
+from vectra.calibration.room_map import load_room_map
 from vectra.ui.room_marker_dialog import RoomMarkerMapDialog
 from vectra.cameras.manager import CameraManager
 from vectra.cameras.network import (
@@ -566,6 +567,13 @@ class MainWindow(QMainWindow):
         )
         room_map_button.clicked.connect(self._open_room_marker_map)
         layout.addWidget(room_map_button)
+        self.room_mapped_tracking_button = QPushButton("Start Room-Mapped 3D Tracking · Multi-Camera")
+        self.room_mapped_tracking_button.setToolTip(
+            "Localize two or more fixed cameras against the saved shared ArUco room map, "
+            "then triangulate pose joints from available camera views. Initial lens intrinsics are approximate."
+        )
+        self.room_mapped_tracking_button.clicked.connect(self._toggle_room_mapped_tracking)
+        layout.addWidget(self.room_mapped_tracking_button)
         calibration_button = QPushButton("ArUco Calibration Wizard")
         calibration_button.clicked.connect(self._open_calibration_wizard)
         layout.addWidget(calibration_button)
@@ -918,6 +926,113 @@ class MainWindow(QMainWindow):
         self.live_pose_button.setText("Stop Real Tracking")
         self.pose_engine_combo.setEnabled(False)
         self.session_label.setText("●  TRACKING · LIVE")
+        worker.start()
+
+    def _toggle_room_mapped_tracking(self) -> None:
+        """Start multi-view 3D tracking using a fixed shared ArUco room map."""
+        if self._pose_worker is not None:
+            self._toggle_live_pose()
+            return
+        if self._uncalibrated_worker is not None or self._imu_only_mode:
+            QMessageBox.information(
+                self, "Another tracking mode is active",
+                "Stop the current tracking mode before starting room-mapped 3D tracking.",
+            )
+            return
+        available = {}
+        for key in self._camera_cards:
+            if isinstance(key, int):
+                available[f"usb:{key}"] = key
+            elif isinstance(key, str) and key.startswith("network:"):
+                source = key.removeprefix("network:")
+                if "://" in source:
+                    available[f"network:{source}"] = source
+        if len(available) < 2:
+            QMessageBox.information(
+                self, "Cameras required",
+                "Connect at least two live cameras. Three cameras are recommended for your setup.",
+            )
+            return
+        room_path = config.calibrations_dir / "room_map.json"
+        try:
+            room_map = load_room_map(room_path)
+            estimator = create_pose_estimator(
+                self._selected_pose_engine,
+                models_dir=config.models_dir,
+                openpose_root=self._openpose_root,
+                mediapipe_model=self._mediapipe_model_path,
+                yolo_model=self._yolo_model_path,
+                directml_model=self._directml_model_path,
+                directml_device_id=self._directml_device_id,
+            )
+            engine = MultiCameraPoseEngine(
+                None, estimator=estimator, room_map=room_map,
+                camera_ids=list(available), approximate_fov_deg=70.0,
+            )
+        except (OSError, ValueError, KeyError, RuntimeError, TypeError) as error:
+            QMessageBox.warning(
+                self, "Room map unavailable",
+                f"{error}\\n\\nOpen Room Markers · Auto-Localization Setup and save room_map.json first.",
+            )
+            return
+        try:
+            from vectra.osc.streamer import OSCStreamer
+            self.runtime.osc = OSCStreamer(
+                self.osc_host.text().strip() or "127.0.0.1", self.osc_port.value()
+            )
+            self.runtime.osc.enabled = self.osc_enabled.isChecked()
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, "OSC configuration", str(error))
+            return
+        worker = PoseTrackingWorker(engine, self)
+        sources = []
+        started_sources = []
+        for camera_id, source in available.items():
+            if source not in self._preview_workers:
+                self._toggle_preview(source)
+                if source in self._preview_workers:
+                    started_sources.append(source)
+            preview_worker = self._preview_workers.get(source)
+            if preview_worker is None:
+                for started_source in started_sources:
+                    self._stop_preview(started_source)
+                QMessageBox.warning(
+                    self, "Camera unavailable",
+                    f"Could not start {camera_id}. Check its connection and try again.",
+                )
+                return
+            packet_slot = (
+                lambda packet, cid=camera_id, target=worker: target.submit_packet(packet, cid)
+            )
+            preview_worker.frame_packet_ready.connect(
+                packet_slot, Qt.ConnectionType.DirectConnection
+            )
+            self._tracking_packet_slots[source] = packet_slot
+            sources.append(source)
+        self._tracking_camera_sources = {
+            camera_id: source for camera_id, source in available.items()
+        }
+        self._show_tracking_monitor()
+        self._tracking_monitor_message(
+            f"Room map loaded: {room_map.name}. Localizing {len(available)} fixed cameras "
+            "from shared ArUco markers; estimated 70° horizontal FOV. "
+            "Each camera must see at least 3 mapped markers on its first localization."
+        )
+        worker.pose_ready.connect(self._on_live_pose)
+        worker.status_changed.connect(self._on_tracking_status)
+        worker.error_occurred.connect(self._live_pose_error)
+        worker.finished.connect(self._live_pose_finished)
+        self._pose_worker = worker
+        self._live_pose_sources = sources
+        self._tracking_state = "Starting room-map tracking"
+        self._pose_model_loaded = False
+        self._filter_active = False
+        self._last_live_trackers = {}
+        self._refresh_inspector()
+        self.live_pose_button.setText("Stop Real Tracking")
+        self.room_mapped_tracking_button.setText("Stop Room-Mapped 3D Tracking")
+        self.pose_engine_combo.setEnabled(False)
+        self.session_label.setText("●  TRACKING · ROOM MAP")
         worker.start()
 
     def _frame_view(self) -> None:
@@ -1629,6 +1744,8 @@ class MainWindow(QMainWindow):
             )
             self._refresh_inspector()
             self.live_pose_button.setText("Start Real Tracking")
+        if hasattr(self, "room_mapped_tracking_button"):
+            self.room_mapped_tracking_button.setText("Start Room-Mapped 3D Tracking · Multi-Camera")
             self.live_pose_button.setEnabled(True)
             self.pose_engine_combo.setEnabled(True)
             self.session_label.setText("●  IDLE")
