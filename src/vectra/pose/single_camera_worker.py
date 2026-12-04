@@ -1,4 +1,4 @@
-"""Uncalibrated single-camera pose inference for image-space tracking previews."""
+"""Calibration-free pose inference across independent camera views."""
 from __future__ import annotations
 
 import threading
@@ -7,29 +7,30 @@ import time
 from PySide6.QtCore import QThread, Signal
 
 
-class SingleCameraPoseWorker(QThread):
-    """Infer pose from the newest frame of one camera without camera calibration."""
+class UncalibratedCameraPoseWorker(QThread):
+    """Run 2D pose inference independently on each camera's newest frame."""
 
     pose_ready = Signal(object)
     status_changed = Signal(str)
     error_occurred = Signal(str)
 
-    def __init__(self, estimator, parent=None, interval_ms: int = 10) -> None:
+    def __init__(self, estimator, parent=None, interval_ms: int = 5) -> None:
         super().__init__(parent)
         self.estimator = estimator
         self.interval_ms = max(1, int(interval_ms))
         self._lock = threading.Lock()
-        self._latest_frame = None
-        self._sequence = 0
-        self._processed = 0
+        self._latest: dict[str, tuple[object, int]] = {}
+        self._sequence: dict[str, int] = {}
+        self._processed: dict[str, int] = {}
         self._running = threading.Event()
         self._running.set()
 
-    def submit_frame(self, frame) -> None:
-        """Keep only the newest frame so inference cannot build a latency backlog."""
+    def submit_frame(self, camera_id: str, frame) -> None:
+        """Replace the pending frame for a camera; never build an inference backlog."""
         with self._lock:
-            self._latest_frame = frame.copy()
-            self._sequence += 1
+            sequence = self._sequence.get(camera_id, 0) + 1
+            self._sequence[camera_id] = sequence
+            self._latest[camera_id] = (frame.copy(), sequence)
 
     def run(self) -> None:
         name = getattr(self.estimator, "name", type(self.estimator).__name__)
@@ -44,14 +45,22 @@ class SingleCameraPoseWorker(QThread):
         self.status_changed.emit(
             f"Uncalibrated detector ready · {name} · waiting for camera frames"
         )
-        last_sequence = 0
+        processed_sequences: dict[str, int] = {}
         last_report = time.monotonic()
         while self._running.is_set():
             with self._lock:
-                frame = self._latest_frame
-                sequence = self._sequence
-            if frame is not None and sequence != last_sequence:
-                last_sequence = sequence
+                pending = [
+                    (camera_id, frame, sequence)
+                    for camera_id, (frame, sequence) in self._latest.items()
+                    if processed_sequences.get(camera_id) != sequence
+                ]
+            if not pending:
+                self.msleep(self.interval_ms)
+                continue
+
+            for camera_id, frame, sequence in pending:
+                if not self._running.is_set():
+                    break
                 try:
                     started = time.perf_counter()
                     detections = self.estimator.infer(frame)
@@ -61,35 +70,34 @@ class SingleCameraPoseWorker(QThread):
                         key=lambda item: float(getattr(item, "confidence", 0.0)),
                         default=None,
                     )
-                    self._processed += 1
-                    if best is not None:
-                        self.pose_ready.emit({
-                            "keypoints": best.keypoints,
-                            "confidence": float(getattr(best, "confidence", 0.0)),
-                            "inference_ms": elapsed_ms,
-                            "sequence": sequence,
-                            "frame_size": (int(frame.shape[1]), int(frame.shape[0])),
-                        })
-                    else:
-                        self.pose_ready.emit({
-                            "keypoints": None,
-                            "confidence": 0.0,
-                            "inference_ms": elapsed_ms,
-                            "sequence": sequence,
-                            "frame_size": (int(frame.shape[1]), int(frame.shape[0])),
-                        })
-                    now = time.monotonic()
-                    if now - last_report >= 1.0:
-                        self.status_changed.emit(
-                            f"Uncalibrated camera pose active · frames={self._processed} · "
-                            f"inference={elapsed_ms:.1f} ms"
-                        )
-                        last_report = now
+                    processed_sequences[camera_id] = sequence
+                    self._processed[camera_id] = self._processed.get(camera_id, 0) + 1
+                    self.pose_ready.emit({
+                        "camera_id": camera_id,
+                        "keypoints": None if best is None else best.keypoints,
+                        "bbox": None if best is None else best.bbox,
+                        "confidence": 0.0 if best is None else float(best.confidence),
+                        "person_id": None if best is None else int(best.person_id),
+                        "inference_ms": elapsed_ms,
+                        "frame_size": (int(frame.shape[1]), int(frame.shape[0])),
+                        "sequence": sequence,
+                    })
                 except Exception as error:
-                    self.error_occurred.emit(f"Uncalibrated pose inference failed: {error}")
-                    self.msleep(250)
-                    continue
-            self.msleep(self.interval_ms)
+                    self.error_occurred.emit(
+                        f"Uncalibrated pose inference failed for {camera_id}: {error}"
+                    )
+                    processed_sequences[camera_id] = sequence
+
+            now = time.monotonic()
+            if now - last_report >= 1.0:
+                totals = ", ".join(
+                    f"{camera_id}={count} frames"
+                    for camera_id, count in sorted(self._processed.items())
+                ) or "no frames processed"
+                self.status_changed.emit(
+                    f"Uncalibrated multi-camera 2D pose active · {totals}"
+                )
+                last_report = now
         self._close_estimator()
 
     def _close_estimator(self) -> None:
