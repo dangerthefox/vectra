@@ -90,8 +90,8 @@ class CalibrationWizardDialog(QDialog):
         self.worker = preview_worker or CameraPreviewWorker(
             source, self, sha256_fingerprint=sha256_fingerprint
         )
-        self.worker.frame_ready.connect(self.show_frame)
-        self.worker.raw_frame_ready.connect(self.store_frame)
+        # store_frame renders the raw image with marker overlays; do not let the
+        # later unannotated frame_ready signal overwrite that preview.
         self.worker.error_occurred.connect(self.show_error)
         self.worker.connection_changed.connect(self.connection_status.setText)
         if self._owns_worker:
@@ -262,7 +262,6 @@ class CalibrationWizardDialog(QDialog):
 
     def closeEvent(self,event) -> None:
         for signal, slot in (
-            (self.worker.frame_ready, self.show_frame),
             (self.worker.raw_frame_ready, self.store_frame),
             (self.worker.error_occurred, self.show_error),
             (self.worker.connection_changed, self.connection_status.setText),
