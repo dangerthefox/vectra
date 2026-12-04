@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from loguru import logger
 
 from vectra.calibration.profile import load_profile
+from vectra.ui.room_marker_dialog import RoomMarkerMapDialog
 from vectra.cameras.manager import CameraManager
 from vectra.cameras.network import (
     NetworkCameraProfile,
@@ -557,6 +558,14 @@ class MainWindow(QMainWindow):
             tracker_layout.addLayout(row)
         layout.addWidget(tracker_group)
 
+        room_map_button = QPushButton("Room Markers · Auto-Localization Setup")
+        room_map_button.setToolTip(
+            "Create or edit a fixed room-wide map of uniquely numbered ArUco markers. "
+            "The map is used by the room-localization backend; camera lens intrinsics "
+            "are still required for accurate metric 3D reconstruction."
+        )
+        room_map_button.clicked.connect(self._open_room_marker_map)
+        layout.addWidget(room_map_button)
         calibration_button = QPushButton("ArUco Calibration Wizard")
         calibration_button.clicked.connect(self._open_calibration_wizard)
         layout.addWidget(calibration_button)
@@ -650,6 +659,14 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dialog.exec()
+
+    def _open_room_marker_map(self) -> None:
+        """Open the persistent room-wide ArUco marker layout editor."""
+        dialog = RoomMarkerMapDialog(config.calibrations_dir / "room_map.json", self)
+        if dialog.exec():
+            self.statusBar().showMessage(
+                "Room marker map saved · fixed marker positions will be used for camera localization"
+            )
 
     def _open_calibration_wizard(self) -> None:
         if not self._camera_cards:
