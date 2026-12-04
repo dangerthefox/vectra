@@ -21,9 +21,11 @@ class MediaPipePoseEstimator:
         self.model_path = Path(model_path).expanduser()
         self.confidence_threshold = float(confidence_threshold)
         self.max_people = int(max_people)
-        self._landmarker = None
+        self._landmarkers = {}
+        self._timestamps_ms = {}
         self._mp = None
-        self._last_timestamp_ms = 0
+        self._vision = None
+        self._python = None
 
     def load(self) -> None:
         if not self.model_path.is_file():
@@ -42,20 +44,32 @@ class MediaPipePoseEstimator:
         from mediapipe.tasks import python
         from mediapipe.tasks.python import vision
 
-        options = vision.PoseLandmarkerOptions(
-            base_options=python.BaseOptions(model_asset_path=str(self.model_path)),
-            running_mode=vision.RunningMode.VIDEO,
-            num_poses=self.max_people,
-            min_pose_detection_confidence=self.confidence_threshold,
-            min_pose_presence_confidence=self.confidence_threshold,
-            min_tracking_confidence=self.confidence_threshold,
-        )
         self._mp = mp
-        self._landmarker = vision.PoseLandmarker.create_from_options(options)
+        self._python = python
+        self._vision = vision
+
+    def _landmarker_for_stream(self, stream_id: str):
+        if self._vision is None:
+            self.load()
+        key = str(stream_id)
+        if key not in self._landmarkers:
+            options = self._vision.PoseLandmarkerOptions(
+                base_options=self._python.BaseOptions(model_asset_path=str(self.model_path)),
+                running_mode=self._vision.RunningMode.VIDEO,
+                num_poses=self.max_people,
+                min_pose_detection_confidence=self.confidence_threshold,
+                min_pose_presence_confidence=self.confidence_threshold,
+                min_tracking_confidence=self.confidence_threshold,
+            )
+            self._landmarkers[key] = self._vision.PoseLandmarker.create_from_options(options)
+            self._timestamps_ms[key] = 0
+        return self._landmarkers[key], key
 
     def infer(self, frame: np.ndarray) -> list[PoseResult]:
-        if self._landmarker is None:
-            self.load()
+        return self.infer_for_stream(frame, "default")
+
+    def infer_for_stream(self, frame: np.ndarray, stream_id: str) -> list[PoseResult]:
+        landmarker, stream_key = self._landmarker_for_stream(stream_id)
         if frame is None or frame.size == 0:
             return []
         if frame.ndim == 2:
@@ -68,9 +82,12 @@ class MediaPipePoseEstimator:
             image_format=self._mp.ImageFormat.SRGB,
             data=np.ascontiguousarray(rgb),
         )
-        timestamp_ms = max(self._last_timestamp_ms + 1, time.monotonic_ns() // 1_000_000)
-        self._last_timestamp_ms = timestamp_ms
-        result = self._landmarker.detect_for_video(image, timestamp_ms)
+        timestamp_ms = max(
+            self._timestamps_ms[stream_key] + 1,
+            time.monotonic_ns() // 1_000_000,
+        )
+        self._timestamps_ms[stream_key] = timestamp_ms
+        result = landmarker.detect_for_video(image, timestamp_ms)
         height, width = frame.shape[:2]
         detections = []
         for person_id, landmarks in enumerate(result.pose_landmarks or []):
@@ -92,7 +109,7 @@ class MediaPipePoseEstimator:
         return detections
 
     def close(self) -> None:
-        if self._landmarker is not None:
-            self._landmarker.close()
-            self._landmarker = None
-        self._last_timestamp_ms = 0
+        for landmarker in self._landmarkers.values():
+            landmarker.close()
+        self._landmarkers.clear()
+        self._timestamps_ms.clear()

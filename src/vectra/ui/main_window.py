@@ -173,6 +173,10 @@ class MainWindow(QMainWindow):
         self._playback_timer = QTimer(self)
         self._playback_timer.setInterval(33)
         self._playback_timer.timeout.connect(self._playback_tick)
+        self._inspector_refresh_timer = QTimer(self)
+        self._inspector_refresh_timer.setSingleShot(True)
+        self._inspector_refresh_timer.setInterval(200)
+        self._inspector_refresh_timer.timeout.connect(self._update_inspector_labels)
         self._build_workspace()
         self._refresh_inspector()
         self._start_imu_receiver()
@@ -264,7 +268,12 @@ class MainWindow(QMainWindow):
             self.osc_debug_log.appendPlainText(f"[{stamp}] {message}")
 
     def _refresh_inspector(self) -> None:
-        """Reflect live application state instead of static placeholder values."""
+        """Coalesce frequent state changes into a calm, 5 Hz Inspector refresh."""
+        if not self._inspector_refresh_timer.isActive():
+            self._inspector_refresh_timer.start()
+
+    def _update_inspector_labels(self) -> None:
+        """Reflect the latest application state in the Inspector labels."""
         connected = sum(
             state.startswith("Connected") for state in self._camera_connection_states.values()
         )

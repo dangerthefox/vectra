@@ -43,11 +43,11 @@ def map_coco_to_fbt(keypoints: dict[str, list[float]], scale: float = 1.0,
 
 
 def estimate_tracker_rotations(joints: dict[str, list[float]]) -> dict[str, list[float]]:
-    """Estimate simple Z-X-Y Euler-like orientations from each tracker bone direction.
+    """Estimate initial tracker rotations as VRChat XYZ Euler angles in degrees.
 
-    Angles are returned in degrees as [Z, X, Y]. They are a stable initial
-    orientation estimate; anatomical IK and calibrated pole-vector solving are
-    separate refinements.
+    VRChat expects [pitch, yaw, roll] as three floats. These simple estimates
+    align pitch and yaw with each tracker bone direction; anatomical IK and
+    calibrated pole-vector solving remain separate refinements.
     """
     pairs = {
         "hip": ("hip", "chest"),
@@ -70,7 +70,7 @@ def estimate_tracker_rotations(joints: dict[str, list[float]]) -> dict[str, list
         x, y, z = direction
         yaw = np.degrees(np.arctan2(x, z))
         pitch = np.degrees(-np.arctan2(y, np.hypot(x, z)))
-        rotations[tracker] = [0.0, float(pitch), float(yaw)]
+        rotations[tracker] = [float(pitch), float(yaw), 0.0]
     return rotations
 
 

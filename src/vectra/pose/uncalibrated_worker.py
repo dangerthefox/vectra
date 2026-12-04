@@ -63,7 +63,12 @@ class UncalibratedCameraPoseWorker(QThread):
                     break
                 try:
                     started = time.perf_counter()
-                    detections = self.estimator.infer(frame)
+                    infer_for_stream = getattr(self.estimator, "infer_for_stream", None)
+                    detections = (
+                        infer_for_stream(frame, camera_id)
+                        if callable(infer_for_stream)
+                        else self.estimator.infer(frame)
+                    )
                     elapsed_ms = (time.perf_counter() - started) * 1000.0
                     best = max(
                         detections,
