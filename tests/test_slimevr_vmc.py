@@ -13,7 +13,7 @@ def test_vmc_tracker_packet_is_normalized_and_exposed():
     snapshot = receiver.snapshot()
     waist = snapshot["trackers"]["Waist"]
     assert waist["position"] == (1.0, 2.0, 3.0)
-    assert waist["quaternion_xyzw"] == (0.0, 0.0, 0.0, -1.0)
+    assert waist["quaternion_xyzw"] == (0.0, 0.0, 0.0, 1.0)
     assert waist["euler_ypr_deg"] == (0.0, 0.0, 0.0)
     assert snapshot["connected"]
     assert snapshot["packets_received"] == 1
@@ -87,7 +87,7 @@ def test_calibrated_orientation_maps_to_vectra_axis_order():
     half = 2 ** -0.5
     receiver.handle_message(
         "/VMC/Ext/Tra/Pos", "Waist",
-        0.0, 0.0, 0.0, 0.0, half, 0.0, -half,
+        0.0, 0.0, 0.0, 0.0, half, 0.0, half,
     )
     rotation = receiver.fused_tracker_rotations()["hip"]
     assert abs(rotation[0]) < 1e-6
@@ -121,7 +121,7 @@ def test_vmc_bone_quaternions_are_normalized():
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0,
     )
     assert receiver.snapshot()["bones"]["Hips"]["quaternion_xyzw"] == (
-        0.0, 0.0, 0.0, -1.0
+        0.0, 0.0, 0.0, 1.0
     )
 
 
