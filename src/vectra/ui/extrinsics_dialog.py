@@ -104,7 +104,7 @@ class ExtrinsicsWizardDialog(QDialog):
         self.marker_length_input.setDecimals(2)
         self.marker_length_input.setSingleStep(0.25)
         self.marker_length_input.setSuffix(" in")
-        self.marker_length_input.setValue(self.marker_config.marker_length * 39.37007874015748)
+        self.marker_length_input.setValue(20.0)
         self.marker_length_input.setToolTip(
             "Measure the black ArUco square itself, outside edge to outside edge."
         )
