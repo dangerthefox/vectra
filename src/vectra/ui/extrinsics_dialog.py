@@ -8,7 +8,7 @@ import time
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
@@ -26,8 +26,13 @@ from vectra.cameras.preview import CameraPreviewWorker
 class ExtrinsicsWizardDialog(QDialog):
     """Collect repeated synchronized marker poses and validate camera geometry."""
 
+    packet_received = Signal(str, object)
+    camera_state_received = Signal(str, str)
+    camera_error_received = Signal(str)
+
     MINIMUM_CAPTURES = 8
     MAX_FRAME_SKEW_MS = 80.0
+    MAX_FRAME_AGE_MS = 500.0
 
     def __init__(self, cameras: list[tuple[str, int | str, str, str | None]],
                  output_dir: Path, parent=None):
@@ -46,6 +51,10 @@ class ExtrinsicsWizardDialog(QDialog):
         self.intrinsics_paths = {}
         self.pose_samples: list[dict[str, BoardPose]] = []
         self.last_capture_sequences: dict[str, int] = {}
+        self.marker_visible: dict[str, bool] = {}
+        self.packet_received.connect(self._store_packet)
+        self.camera_state_received.connect(self._update_status)
+        self.camera_error_received.connect(self.status.setText)
 
         for camera_id, _source, name, _fingerprint in cameras:
             safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_") or "camera"
@@ -146,12 +155,12 @@ class ExtrinsicsWizardDialog(QDialog):
         for camera_id, source, name, fingerprint in cameras:
             worker = CameraPreviewWorker(source, self, sha256_fingerprint=fingerprint)
             worker.frame_packet_ready.connect(
-                lambda packet, key=camera_id: self._store_packet(key, packet)
+                lambda packet, key=camera_id: self.packet_received.emit(key, packet)
             )
             worker.connection_changed.connect(
-                lambda state, key=name: self._update_status(key, state)
+                lambda state, key=name: self.camera_state_received.emit(key, state)
             )
-            worker.error_occurred.connect(lambda message: self.status.setText(message))
+            worker.error_occurred.connect(self.camera_error_received.emit)
             self.workers.append(worker)
             worker.start()
 
@@ -181,6 +190,7 @@ class ExtrinsicsWizardDialog(QDialog):
         lines = ["LIVE CALIBRATION CHECKS"]
         stamps = []
         ready = 0
+        self.marker_visible = {}
         for camera_id, _source, name, _fingerprint in self.cameras:
             packet = self.latest_packets.get(camera_id)
             if packet is None or packet.frame is None:
@@ -200,7 +210,8 @@ class ExtrinsicsWizardDialog(QDialog):
                 )
             except cv2.error:
                 marker_text = "MARKER CHECK FAILED"
-            freshness = "FRESH" if age_ms <= 500 else "STALE"
+            freshness = "FRESH" if age_ms <= self.MAX_FRAME_AGE_MS else "STALE"
+            self.marker_visible[camera_id] = bool(found and age_ms <= self.MAX_FRAME_AGE_MS)
             lines.append(
                 f"{name}: {marker_text} · frame {frame.shape[1]}×{frame.shape[0]} · "
                 f"{freshness} ({age_ms:.0f} ms old)"
@@ -220,6 +231,13 @@ class ExtrinsicsWizardDialog(QDialog):
         )
         lines.append("The complete black marker border must be visible in every camera.")
         self.diagnostics.setText("\n".join(lines))
+        fresh_all = ready == len(self.cameras) and all(
+            self.marker_visible.get(camera_id, False) for camera_id, *_ in self.cameras
+        )
+        within_skew = len(stamps) == len(self.cameras) and (
+            max(stamps) - min(stamps)
+        ) / 1_000_000.0 <= self.MAX_FRAME_SKEW_MS
+        self.capture_button.setEnabled(fresh_all and within_skew)
 
     def _update_status(self, name, state):
         self.status.setText(f"{name}: {state}")
@@ -266,6 +284,15 @@ class ExtrinsicsWizardDialog(QDialog):
             self.status.setText("Waiting for a fresh frame from every camera.")
             return
         packets = {camera_id: self.latest_packets[camera_id] for camera_id, *_ in self.cameras}
+        now_ns = time.monotonic_ns()
+        stale = [camera_id for camera_id, packet in packets.items()
+                 if (now_ns - packet.timestamp_ns) / 1_000_000.0 > self.MAX_FRAME_AGE_MS]
+        if stale:
+            self.status.setText(
+                "Capture rejected: stale camera frame(s) from " + ", ".join(stale)
+                + ". Wait for fresh frames from every camera."
+            )
+            return
         if any(
             packet.sequence <= self.last_capture_sequences.get(camera_id, 0)
             for camera_id, packet in packets.items()
