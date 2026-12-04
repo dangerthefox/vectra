@@ -107,6 +107,8 @@ class MainWindow(QMainWindow):
         self._camera_empty: QLabel | None = None
         self.runtime = DemoTrackingRuntime()
         self._slimevr_receiver: SlimeVRVMCReceiver | None = None
+        self._slimevr_calibration_path = config.config_dir / "slimevr_vmc_calibration.json"
+        self._slimevr_port_settings = config.config_dir / "slimevr_vmc_port.txt"
         self._imu_status_timer = QTimer(self)
         self._imu_status_timer.setInterval(250)
         self._imu_status_timer.timeout.connect(self._refresh_imu_status)
@@ -462,6 +464,13 @@ class MainWindow(QMainWindow):
         self.imu_port_spin = QSpinBox()
         self.imu_port_spin.setRange(1, 65535)
         self.imu_port_spin.setValue(39539)
+        if self._slimevr_port_settings.is_file():
+            try:
+                self.imu_port_spin.setValue(
+                    int(self._slimevr_port_settings.read_text(encoding="utf-8").strip())
+                )
+            except (OSError, ValueError):
+                logger.warning("Ignoring invalid saved SlimeVR VMC listen port")
         self.imu_port_spin.setToolTip("Must match SlimeVR Server → Settings → OSC → VMC → Port Out.")
         imu_form.addRow("Listen port", self.imu_port_spin)
         self.imu_yaw_label = muted("—")
@@ -866,6 +875,19 @@ class MainWindow(QMainWindow):
             logger.exception("Could not start SlimeVR VMC receiver")
             return
         self._slimevr_receiver = receiver
+        try:
+            self._slimevr_port_settings.write_text(str(port), encoding="utf-8")
+        except OSError:
+            logger.warning("Could not save SlimeVR VMC listen port", exc_info=True)
+        if self._slimevr_calibration_path.is_file():
+            try:
+                saved = json.loads(
+                    self._slimevr_calibration_path.read_text(encoding="utf-8")
+                )
+                if isinstance(saved, dict):
+                    receiver.load_calibration(saved)
+            except (OSError, ValueError, TypeError):
+                logger.warning("Could not load saved SlimeVR orientation calibration", exc_info=True)
         self.imu_port_spin.setEnabled(False)
         self.imu_connect_button.setText("Stop Receiver")
         self.imu_status_label.setText("●  LISTENING · WAITING FOR SLIMEVR")
@@ -910,8 +932,17 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("No SlimeVR tracker orientations available to calibrate")
             return
         self.imu_fusion_checkbox.setChecked(True)
+        try:
+            self._slimevr_calibration_path.write_text(
+                json.dumps(receiver.export_calibration(), indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            logger.exception("Could not save SlimeVR orientation calibration")
+            self.statusBar().showMessage("Calibration captured but could not be saved to disk")
+            return
         self.statusBar().showMessage(
-            f"SlimeVR neutral orientation captured · {count} tracker(s)"
+            f"SlimeVR neutral orientation captured · {count} tracker(s) · saved"
         )
         self._refresh_imu_status()
 
@@ -921,6 +952,10 @@ class MainWindow(QMainWindow):
             return
         receiver.reset_orientation()
         self.imu_fusion_checkbox.setChecked(False)
+        try:
+            self._slimevr_calibration_path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not delete saved SlimeVR orientation calibration")
         self.statusBar().showMessage("SlimeVR neutral offsets cleared · recalibrate before fusion")
         self._refresh_imu_status()
 
