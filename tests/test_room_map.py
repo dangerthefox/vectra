@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from vectra.calibration.room_map import (
-    RoomMap, RoomMarker, localize_camera, room_object_points,
+    RoomMap, RoomMarker, build_room_map_from_reference_view, localize_camera, room_object_points,
 )
 
 
@@ -67,3 +67,36 @@ def test_room_map_round_trip(tmp_path):
     path = save_room_map(room, tmp_path / "room.json")
     loaded = load_room_map(path)
     assert loaded == room
+
+
+
+def test_auto_map_uses_anchor_marker_as_room_origin():
+    source = sample_room()
+    matrix = np.array([[1000., 0., 640.], [0., 1000., 360.], [0., 0., 1.]])
+    rotation_vector = np.array([0.03, -0.08, 0.02])
+    translation = np.array([0.0, 0.0, 2.8])
+    ids, corners = [], []
+    for marker in source.markers:
+        local = np.asarray([
+            [-marker.size_m/2, marker.size_m/2, 0],
+            [marker.size_m/2, marker.size_m/2, 0],
+            [marker.size_m/2, -marker.size_m/2, 0],
+            [-marker.size_m/2, -marker.size_m/2, 0],
+        ], dtype=float)
+        rx, ry, rz = np.deg2rad(marker.rotation_deg)
+        sx,cx=np.sin(rx),np.cos(rx); sy,cy=np.sin(ry),np.cos(ry); sz,cz=np.sin(rz),np.cos(rz)
+        r = np.array([[cz*cy, cz*sy*sx-sz*cx, cz*sy*cx+sz*sx],
+                      [sz*cy, sz*sy*sx+cz*cx, sz*sy*cx-cz*sx],
+                      [-sy, cy*sx, cy*cx]])
+        world = local @ r.T + np.asarray(marker.position_m)
+        pixels, _ = cv2.projectPoints(world, rotation_vector, translation, matrix, np.zeros(5))
+        ids.append(marker.marker_id)
+        corners.append(pixels.reshape(1, 4, 2).astype(np.float32))
+    room = build_room_map_from_reference_view(
+        np.asarray(ids), corners, 0.20, anchor_marker_id=1,
+        camera_matrix=matrix, distortion=np.zeros(5),
+    )
+    anchor = next(marker for marker in room.markers if marker.marker_id == 1)
+    assert np.allclose(anchor.position_m, (0, 0, 0))
+    assert np.allclose(anchor.rotation_deg, (0, 0, 0))
+    assert len(room.markers) == 4
