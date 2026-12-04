@@ -952,6 +952,13 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"SlimeVR VMC receiver listening · UDP {host}:{port}")
 
     def _stop_imu_receiver(self) -> None:
+        if self._imu_only_mode:
+            self._imu_only_mode = False
+            self.imu_only_button.setText("Start IMU-Only Mode · No Camera Calibration")
+            self.start_button.setEnabled(True)
+            self.session_label.setText("●  IDLE")
+            self._tracking_state = "Idle"
+            self.viewport_status.setText("Waiting for reconstructed 3D joints…")
         receiver = self._slimevr_receiver
         self._slimevr_receiver = None
         if receiver is not None:
