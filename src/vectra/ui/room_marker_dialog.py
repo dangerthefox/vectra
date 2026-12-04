@@ -98,8 +98,9 @@ class RoomMarkerMapDialog(QDialog):
             except (OSError, ValueError, KeyError, TypeError) as error:
                 QMessageBox.warning(self, "Room map could not be loaded", str(error))
         else:
-            for marker_id in range(6):
-                self._append_row(marker_id)
+            self.capture_status.setText(
+                "Capture at least 3 visible markers, or add measured marker poses manually"
+            )
 
     def _on_frame_packet(self, packet):
         self._latest_frame = getattr(packet, "frame", None)
