@@ -110,6 +110,7 @@ def test_tracker_aliases_map_to_existing_vectra_fbt_names():
     assert SlimeVRVMCReceiver.map_tracker_name("Waist") == "hip"
     assert SlimeVRVMCReceiver.map_tracker_name("Left Knee") == "left_knee"
     assert SlimeVRVMCReceiver.map_tracker_name("RightFoot") == "right_foot"
+    assert SlimeVRVMCReceiver.map_tracker_name("Left Upper Leg Tracker") == "left_knee"
     assert SlimeVRVMCReceiver.map_tracker_name("Unknown Tracker") is None
 
 
@@ -122,3 +123,18 @@ def test_vmc_bone_quaternions_are_normalized():
     assert receiver.snapshot()["bones"]["Hips"]["quaternion_xyzw"] == (
         0.0, 0.0, 0.0, -1.0
     )
+
+
+
+def test_new_tracker_after_calibration_is_not_fused_without_neutral_offset():
+    receiver = SlimeVRVMCReceiver(port=39540)
+    receiver.handle_message(
+        "/VMC/Ext/Tra/Pos", "Waist",
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    )
+    receiver.calibrate_orientation()
+    receiver.handle_message(
+        "/VMC/Ext/Tra/Pos", "Left Foot",
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    )
+    assert set(receiver.fused_tracker_rotations()) == {"hip"}
