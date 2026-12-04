@@ -177,6 +177,11 @@ class MainWindow(QMainWindow):
         self._inspector_refresh_timer.setSingleShot(True)
         self._inspector_refresh_timer.setInterval(200)
         self._inspector_refresh_timer.timeout.connect(self._update_inspector_labels)
+        self._pending_tracker_readouts: dict = {}
+        self._tracker_readout_timer = QTimer(self)
+        self._tracker_readout_timer.setSingleShot(True)
+        self._tracker_readout_timer.setInterval(200)
+        self._tracker_readout_timer.timeout.connect(self._apply_tracker_readouts)
         self._build_workspace()
         self._refresh_inspector()
         self._start_imu_receiver()
@@ -300,10 +305,21 @@ class MainWindow(QMainWindow):
             "One-Euro filter: Active" if self._filter_active
             else "One-Euro filter: Waiting for reconstructed pose data"
         )
-        osc_state = "Enabled" if self.osc_enabled.isChecked() else "Disabled"
-        self.inspector_labels["osc"].setText(
-            f"Target: {self.osc_host.text()}:{self.osc_port.value()} · {osc_state}"
-        )
+        osc_state = "Running" if self.runtime.osc.enabled else "Stopped"
+        values = {
+            "session": f"State: {self._tracking_state} · Cameras streaming: {connected}/{camera_total}",
+            "calibration": f"Cameras calibrated: {calibrated} · Profile: {profile_name}",
+            "tracking": f"Pose model: {model_state} · {model_name} · Tracked persons: {tracked}",
+            "filter": (
+                "One-Euro filter: Active" if self._filter_active
+                else "One-Euro filter: Waiting for reconstructed pose data"
+            ),
+            "osc": f"Target: {self.osc_host.text()}:{self.osc_port.value()} · {osc_state}",
+        }
+        for key, value in values.items():
+            label = self.inspector_labels[key]
+            if label.text() != value:
+                label.setText(value)
 
     def _on_camera_connection(self, source: int | str, state: str) -> None:
         self._camera_connection_states[source] = state
@@ -566,6 +582,24 @@ class MainWindow(QMainWindow):
             row.addStretch(1)
             row.addWidget(readout)
             tracker_layout.addLayout(row)
+        origin_form = QFormLayout()
+        self.skeleton_offset_spins = []
+        for axis in ("X", "Y", "Z"):
+            spin = QDoubleSpinBox()
+            spin.setRange(-20.0, 20.0)
+            spin.setDecimals(3)
+            spin.setSingleStep(0.05)
+            spin.setValue(0.0)
+            spin.setSuffix(" m")
+            spin.setToolTip(f"Translate the entire tracked skeleton along {axis}. Default is zero.")
+            self.skeleton_offset_spins.append(spin)
+            origin_form.addRow(f"{axis} offset", spin)
+        tracker_layout.addLayout(origin_form)
+        reset_origin_button = QPushButton("Reset Skeleton Origin · 0, 0, 0")
+        reset_origin_button.clicked.connect(
+            lambda: [spin.setValue(0.0) for spin in self.skeleton_offset_spins]
+        )
+        tracker_layout.addWidget(reset_origin_button)
         layout.addWidget(tracker_group)
 
         room_map_button = QPushButton("Room Markers · Auto-Localization Setup")
@@ -640,6 +674,13 @@ class MainWindow(QMainWindow):
         self.osc_enabled = QCheckBox("Enable VRChat OSC output")
         self.osc_enabled.toggled.connect(self._configure_osc)
         layout.addWidget(self.osc_enabled)
+        self.osc_start_button = QPushButton("Start OSC Output")
+        self.osc_start_button.setToolTip(
+            "Open the UDP OSC sender now; tracking can begin later. "
+            "Default VRChat target is 127.0.0.1:9000."
+        )
+        self.osc_start_button.clicked.connect(self._start_osc_output)
+        layout.addWidget(self.osc_start_button)
         self.osc_host = QLineEdit("127.0.0.1")
         self.osc_host.setPlaceholderText("OSC host / headset IP")
         layout.addWidget(self.osc_host)
@@ -1547,14 +1588,20 @@ class MainWindow(QMainWindow):
         )
 
     def _update_tracker_readouts(self, joints: dict) -> None:
+        """Keep only the newest tracker values and repaint them at 5 Hz."""
+        self._pending_tracker_readouts = dict(joints)
+        if not self._tracker_readout_timer.isActive():
+            self._tracker_readout_timer.start()
+
+    def _apply_tracker_readouts(self) -> None:
         for name, label in self.tracker_readouts.items():
-            point = joints.get(name)
-            if point is None or len(point) != 3:
-                label.setText("—")
-            else:
-                label.setText(
-                    f"{point[0]:+.2f}, {point[1]:+.2f}, {point[2]:+.2f} m"
-                )
+            point = self._pending_tracker_readouts.get(name)
+            value = (
+                "—" if point is None or len(point) != 3
+                else f"{point[0]:+.2f}, {point[1]:+.2f}, {point[2]:+.2f} m"
+            )
+            if label.text() != value:
+                label.setText(value)
 
     def _on_live_pose(self, result: dict) -> None:
         joints = result.get("fbt", {})
@@ -1677,8 +1724,11 @@ class MainWindow(QMainWindow):
             return
         timestamp = float(result.get("timestamp", time.monotonic()))
         filtered = self.runtime.filters.update(joints, timestamp)
+        # Keep the user's global skeleton translation explicit and zero by default.
+        offset = [spin.value() for spin in self.skeleton_offset_spins]
         enabled = {
-            name: point for name, point in filtered.items()
+            name: [float(point[i]) + offset[i] for i in range(3)]
+            for name, point in filtered.items()
             if name in self.tracker_checks and self.tracker_checks[name].isChecked()
         }
         rotations = {
@@ -1849,17 +1899,58 @@ class MainWindow(QMainWindow):
         if self._playback_frames:
             self._seek_playback(min(self._playback_index+1,len(self._playback_frames)-1))
 
+    def _start_osc_output(self) -> None:
+        """Create and enable the OSC sender independently of the tracking worker."""
+        try:
+            from vectra.osc.streamer import OSCStreamer
+
+            host = self.osc_host.text().strip() or "127.0.0.1"
+            port = self.osc_port.value()
+            current = self.runtime.osc
+            if current.host != host or current.port != port:
+                current.enabled = False
+                self.runtime.osc = OSCStreamer(host, port)
+            self.runtime.osc.enabled = True
+            self.osc_enabled.blockSignals(True)
+            self.osc_enabled.setChecked(True)
+            self.osc_enabled.blockSignals(False)
+            self._configure_osc(True)
+            self.statusBar().showMessage(f"OSC output ready · {host}:{port}")
+        except (ValueError, OSError) as error:
+            self.osc_enabled.blockSignals(True)
+            self.osc_enabled.setChecked(False)
+            self.osc_enabled.blockSignals(False)
+            QMessageBox.warning(self, "OSC could not start", str(error))
+
     def _configure_osc(self, enabled: bool) -> None:
-        if self._pose_worker is not None:
-            self.runtime.osc.enabled = enabled
-        elif enabled:
-            self.statusBar().showMessage("OSC will be enabled when live tracking starts")
+        if enabled:
+            try:
+                from vectra.osc.streamer import OSCStreamer
+
+                host = self.osc_host.text().strip() or "127.0.0.1"
+                port = self.osc_port.value()
+                current = self.runtime.osc
+                if current.host != host or current.port != port:
+                    current.enabled = False
+                    self.runtime.osc = OSCStreamer(host, port)
+                self.runtime.osc.enabled = True
+            except (ValueError, OSError) as error:
+                self.osc_enabled.blockSignals(True)
+                self.osc_enabled.setChecked(False)
+                self.osc_enabled.blockSignals(False)
+                QMessageBox.warning(self, "OSC could not start", str(error))
+                enabled = False
+        else:
+            self.runtime.osc.enabled = False
+        self.osc_start_button.setText("OSC Output Running" if enabled else "Start OSC Output")
+        self.osc_start_button.setEnabled(not enabled)
         self.osc_host.setEnabled(not enabled)
         self.osc_port.setEnabled(not enabled)
         self._append_osc_debug(
             f"OSC {'enabled' if enabled else 'disabled'} · "
             f"{self.osc_host.text()}:{self.osc_port.value()}"
         )
+        self._refresh_inspector()
 
     def _configure_relay(self, enabled: bool) -> None:
         try:
