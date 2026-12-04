@@ -130,6 +130,85 @@ def _rotation_matrix(rotation_deg: tuple[float, float, float]) -> np.ndarray:
     z = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]], dtype=float)
     return z @ y @ x
 
+\n
+def _euler_xyz_degrees(rotation: np.ndarray) -> tuple[float, float, float]:
+    """Convert a rotation matrix composed as Rz @ Ry @ Rx to XYZ Euler angles."""
+    sy = float(np.hypot(rotation[0, 0], rotation[1, 0]))
+    singular = sy < 1e-8
+    if not singular:
+        rx = np.arctan2(rotation[2, 1], rotation[2, 2])
+        ry = np.arctan2(-rotation[2, 0], sy)
+        rz = np.arctan2(rotation[1, 0], rotation[0, 0])
+    else:
+        rx = np.arctan2(-rotation[1, 2], rotation[1, 1])
+        ry = np.arctan2(-rotation[2, 0], sy)
+        rz = 0.0
+    return tuple(float(value) for value in np.rad2deg([rx, ry, rz]))
+
+
+def build_room_map_from_reference_view(
+    marker_ids: np.ndarray,
+    marker_corners: list[np.ndarray],
+    marker_size_m: float,
+    anchor_marker_id: int,
+    camera_matrix: np.ndarray,
+    distortion: np.ndarray | None = None,
+    *,
+    dictionary_id: int = cv2.aruco.DICT_4X4_50,
+    name: str = "Auto-mapped room",
+) -> RoomMap:
+    """Build a metric room map from one reference-camera view of fixed markers.
+
+    All markers must be visible in the same reference-camera frame. The chosen
+    anchor marker defines the room origin and axes. Marker side length provides
+    metric scale; the resulting map can then localize another camera from
+    overlapping marker IDs.
+    """
+    matrix = np.asarray(camera_matrix, dtype=np.float64)
+    if matrix.shape != (3, 3):
+        raise ValueError("Camera matrix must be 3x3.")
+    dist = np.zeros((5, 1), dtype=np.float64) if distortion is None else np.asarray(distortion, dtype=np.float64)
+    ids = np.asarray(marker_ids, dtype=np.int32).reshape(-1)
+    if len(ids) != len(marker_corners) or len(set(ids.tolist())) != len(ids):
+        raise ValueError("Reference view must contain unique marker IDs with matching corners.")
+    if len(ids) < 3 or anchor_marker_id not in ids:
+        raise ValueError("Show at least 3 different markers, including the chosen anchor marker.")
+    if marker_size_m <= 0:
+        raise ValueError("Marker side length must be positive.")
+    marker_poses = {}
+    object_corners = marker_object_corners(marker_size_m).astype(np.float64)
+    for marker_id, image_corners in zip(ids, marker_corners):
+        image = np.asarray(image_corners, dtype=np.float64).reshape(4, 2)
+        ok, rvec, tvec = cv2.solvePnP(
+            object_corners, image, matrix, dist, flags=cv2.SOLVEPNP_IPPE_SQUARE
+        )
+        if not ok:
+            continue
+        rotation, _ = cv2.Rodrigues(rvec)
+        marker_poses[int(marker_id)] = (rotation, tvec.reshape(3))
+    if len(marker_poses) < 3 or anchor_marker_id not in marker_poses:
+        raise RuntimeError("Could not estimate at least 3 marker poses in the reference view.")
+    anchor_rotation, anchor_translation = marker_poses[anchor_marker_id]
+    camera_from_world_rotation = anchor_rotation
+    world_from_camera_rotation = camera_from_world_rotation.T
+    markers = []
+    for marker_id, (camera_rotation, camera_translation) in marker_poses.items():
+        world_rotation = world_from_camera_rotation @ camera_rotation
+        world_translation = world_from_camera_rotation @ (camera_translation - anchor_translation)
+        markers.append(RoomMarker(
+            marker_id=marker_id,
+            size_m=float(marker_size_m),
+            position_m=tuple(float(v) for v in world_translation),
+            rotation_deg=_euler_xyz_degrees(world_rotation),
+        ))
+    # The anchor marker is the world frame by definition; force exact zeros.
+    markers = [
+        RoomMarker(m.marker_id, m.size_m, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+        if m.marker_id == anchor_marker_id else m
+        for m in markers
+    ]
+    return RoomMap(name=name, markers=tuple(sorted(markers, key=lambda item: item.marker_id)),
+                   dictionary_id=dictionary_id)
 
 def room_object_points(room_map: RoomMap, marker_ids: np.ndarray,
                        marker_corners: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
