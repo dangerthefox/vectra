@@ -195,6 +195,10 @@ class SlimeVRVMCReceiver:
     def map_tracker_name(cls, name: str) -> str | None:
         """Map common SlimeVR labels to Vectra's existing FBT tracker keys."""
         normalized = cls._normalize_tracker_name(name)
+        # SlimeVR's humanoid output uses URI-like names such as
+        # "human://LEFT_KNEE". Normalize away that namespace before aliases.
+        if normalized.startswith("human"):
+            normalized = normalized[len("human"):]
         if normalized.startswith("tracker"):
             normalized = normalized[len("tracker"):]
         if normalized.endswith("tracker"):
