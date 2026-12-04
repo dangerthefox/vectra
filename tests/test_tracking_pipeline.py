@@ -78,3 +78,6 @@ def test_recording_csv_export(tmp_path):
     assert "30" in csv_text
     frames = load_take(path)
     assert frames[0]["rotations"]["hip"] == [30, 10, 20]
+    bvh_path = recorder.export_bvh(tmp_path / "take.bvh")
+    assert "Zrotation Xrotation Yrotation" in bvh_path.read_text(encoding="utf-8")
+    assert "30.0 10.0 20.0" in bvh_path.read_text(encoding="utf-8")
