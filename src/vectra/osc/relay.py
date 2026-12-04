@@ -17,7 +17,7 @@ class SkeletonRelay:
         if not 0<=self.port<=65535:
             raise ValueError("Relay port must be between 0 and 65535.")
         self._lock=threading.Lock()
-        self._payload: dict[str,Any]={"joints":{},"timestamp":None}
+        self._payload: dict[str, Any] = {"joints": {}, "rotations": {}, "timestamp": None}
         self._server=None
         self._thread=None
 
@@ -31,9 +31,18 @@ class SkeletonRelay:
             return self.host,self.port
         return self._server.server_address
 
-    def publish(self, joints: dict[str,list[float]], timestamp: float | None = None) -> None:
+    def publish(
+        self,
+        joints: dict[str, list[float]],
+        timestamp: float | None = None,
+        rotations: dict[str, list[float]] | None = None,
+    ) -> None:
         with self._lock:
-            self._payload={"joints":joints,"timestamp":timestamp}
+            self._payload = {
+                "joints": joints,
+                "rotations": rotations or {},
+                "timestamp": timestamp,
+            }
 
     def start(self) -> tuple[str,int]:
         if self.running:
