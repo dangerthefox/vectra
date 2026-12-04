@@ -1152,10 +1152,10 @@ class MainWindow(QMainWindow):
             f"Live skeleton · {len(enabled)} enabled trackers · "
             f"{len(reconstructed)} reconstructed COCO joints"
         )
-        self.runtime.recorder.write(enabled, timestamp)
+        self.runtime.recorder.write(enabled, timestamp, rotations)
         self.runtime.osc.send_skeleton(enabled, rotations)
         if self.runtime.relay.running:
-            self.runtime.relay.publish(enabled, timestamp)
+            self.runtime.relay.publish(enabled, timestamp, rotations)
         if time.monotonic() - self._last_osc_log_time >= 1.0:
             if self.osc_enabled.isChecked():
                 self._append_osc_debug(
