@@ -61,3 +61,64 @@ def test_vmc_receiver_rejects_invalid_port():
         assert "port" in str(error).lower()
     else:
         raise AssertionError("Invalid port should be rejected")
+
+
+
+def test_calibration_zeros_neutral_tracker_orientation():
+    receiver = SlimeVRVMCReceiver(port=39540)
+    assert receiver.handle_message(
+        "/VMC/Ext/Tra/Pos",
+        "Waist",
+        0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    )
+    assert receiver.calibrate_orientation() == 1
+    assert receiver.fused_tracker_rotations()["hip"] == [0.0, 0.0, 0.0]
+    assert receiver.calibrated_tracker_count == 1
+
+
+def test_calibrated_orientation_maps_to_vectra_axis_order():
+    receiver = SlimeVRVMCReceiver(port=39540)
+    receiver.handle_message(
+        "/VMC/Ext/Tra/Pos", "Waist",
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    )
+    receiver.calibrate_orientation()
+    half = 2 ** -0.5
+    receiver.handle_message(
+        "/VMC/Ext/Tra/Pos", "Waist",
+        0.0, 0.0, 0.0, 0.0, half, 0.0, half,
+    )
+    rotation = receiver.fused_tracker_rotations()["hip"]
+    assert abs(rotation[0]) < 1e-6
+    assert abs(rotation[1]) < 1e-6
+    assert abs(rotation[2] - 90.0) < 1e-6
+
+
+def test_reset_orientation_clears_neutral_reference():
+    receiver = SlimeVRVMCReceiver(port=39540)
+    receiver.handle_message(
+        "/VMC/Ext/Tra/Pos", "Waist",
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    )
+    assert receiver.calibrate_orientation() == 1
+    receiver.reset_orientation()
+    assert receiver.calibrated_tracker_count == 0
+
+
+def test_tracker_aliases_map_to_existing_vectra_fbt_names():
+    assert SlimeVRVMCReceiver.map_tracker_name("Waist") == "hip"
+    assert SlimeVRVMCReceiver.map_tracker_name("Left Knee") == "left_knee"
+    assert SlimeVRVMCReceiver.map_tracker_name("RightFoot") == "right_foot"
+    assert SlimeVRVMCReceiver.map_tracker_name("Unknown Tracker") is None
+
+
+def test_vmc_bone_quaternions_are_normalized():
+    receiver = SlimeVRVMCReceiver(port=39540)
+    assert receiver.handle_message(
+        "/VMC/Ext/Bone/Pos", "Hips",
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0,
+    )
+    assert receiver.snapshot()["bones"]["Hips"]["quaternion_xyzw"] == (
+        0.0, 0.0, 0.0, 1.0
+    )
