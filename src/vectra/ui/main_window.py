@@ -54,6 +54,7 @@ from vectra.imu import SlimeVRVMCReceiver
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 from vectra.pose.worker import PoseTrackingWorker
+from vectra.pose.uncalibrated_worker import UncalibratedCameraPoseWorker
 from vectra.runtime import DemoTrackingRuntime
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
 from vectra.ui.extrinsics_dialog import ExtrinsicsWizardDialog
@@ -585,12 +586,12 @@ class MainWindow(QMainWindow):
         self.live_pose_button = self.start_button
         layout.addWidget(self.start_button)
         self.camera_uncalibrated_button = QPushButton(
-            "Start Camera Tracking · No Calibration (2D)"
+            "Start Uncalibrated Camera Tracking · 2D"
         )
         self.camera_uncalibrated_button.setToolTip(
-            "Run pose detection on one live camera without intrinsics or extrinsics. "
-            "Displays an image-space 2D pose only; it cannot produce world-space 3D, "
-            "depth, calibrated FBT positions, or reliable multi-camera fusion."
+            "Run independent 2D pose detection on every connected live camera without "
+            "intrinsics or extrinsics. Shows skeleton overlays in each camera preview. "
+            "It does not produce depth, calibrated FBT positions, or 3D fusion."
         )
         self.camera_uncalibrated_button.clicked.connect(
             self._toggle_uncalibrated_camera_tracking
@@ -930,7 +931,6 @@ class MainWindow(QMainWindow):
                 directml_model=self._directml_model_path,
                 directml_device_id=self._directml_device_id,
             )
-            from vectra.pose.single_camera_worker import UncalibratedCameraPoseWorker
             worker = UncalibratedCameraPoseWorker(estimator, self)
         except (OSError, ValueError, RuntimeError, TypeError) as error:
             QMessageBox.warning(self, "Could not start pose detector", str(error))
@@ -1020,7 +1020,7 @@ class MainWindow(QMainWindow):
             self._uncalibrated_keypoints.pop(camera_id, None)
             self._uncalibrated_bboxes.pop(camera_id, None)
         else:
-            self._uncalibrated_keypoints[camera_id] = keypoints
+            self._uncalibrated_keypoints[camera_id] = keypoints.tolist()
             bbox = result.get("bbox")
             if bbox is not None:
                 self._uncalibrated_bboxes[camera_id] = bbox
@@ -1099,7 +1099,7 @@ class MainWindow(QMainWindow):
         self.pose_engine_combo.setEnabled(True)
         self.camera_uncalibrated_button.setEnabled(True)
         self.camera_uncalibrated_button.setText(
-            "Start Camera Tracking · No Calibration (2D)"
+            "Start Uncalibrated Camera Tracking · 2D"
         )
         self.session_label.setText("●  IDLE")
         self._refresh_inspector()
