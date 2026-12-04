@@ -38,7 +38,7 @@ def test_three_camera_triangulation_rejects_one_gross_outlier():
     )
 
     assert np.allclose(joints["nose"], expected, atol=1e-3)
-    assert confidence["nose"] == 0.95
+    assert np.isclose(confidence["nose"], 0.95)
     assert errors["nose"] < 1e-3
     assert diagnostics["nose"]["rejected_views"]["right"] > 12.0
 

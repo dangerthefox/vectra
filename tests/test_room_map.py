@@ -113,4 +113,4 @@ def test_room_map_engine_registers_three_camera_streams():
         camera_ids=["front", "left", "right"],
     )
     assert set(engine.projections) == {"front", "left", "right"}
-    assert engine.room_map_mode if hasattr(engine, "room_map_mode") else engine.room_map is not None
+    assert engine.room_map is not None

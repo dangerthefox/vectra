@@ -1012,6 +1012,7 @@ class MainWindow(QMainWindow):
         self._tracking_camera_sources = {
             camera_id: source for camera_id, source in available.items()
         }
+        self._active_calibration_profile = None
         self._show_tracking_monitor()
         self._tracking_monitor_message(
             f"Room map loaded: {room_map.name}. Localizing {len(available)} fixed cameras "
