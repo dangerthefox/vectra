@@ -264,7 +264,9 @@ class SlimeVRVMCReceiver:
                 norm = math.sqrt(sum(component * component for component in current))
                 if norm > 1e-8:
                     current = tuple(component / norm for component in current)
-            output[target_name] = list(self._quaternion_to_ypr(current))
+            yaw, pitch, roll = self._quaternion_to_ypr(current)
+            # Match SkeletonSolver/OSC tracker's [Z, X, Y] ordering.
+            output[target_name] = [roll, pitch, yaw]
         return output
 
     @property
