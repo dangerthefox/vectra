@@ -88,7 +88,7 @@ class RoomMap:
 def save_room_map(room_map: RoomMap, path: str | Path) -> Path:
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(room_map.to_dict(), indent=2) + ""
+    payload = json.dumps(room_map.to_dict(), indent=2) + "\n"
     temporary_name = None
     try:
         with tempfile.NamedTemporaryFile(
