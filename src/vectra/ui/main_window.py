@@ -995,14 +995,8 @@ class MainWindow(QMainWindow):
                 "Move fully into the camera view and improve lighting."
             )
             return
-        preview = self._preview_workers.get(self._uncalibrated_source)
-        frame_size = getattr(preview, "last_frame_size", None) if preview else None
-        if frame_size is None:
-            # Infer a safe aspect-independent projection from the observed points.
-            width = max(1.0, float(max(point[0] for point in keypoints)))
-            height = max(1.0, float(max(point[1] for point in keypoints)))
-        else:
-            width, height = float(frame_size[0]), float(frame_size[1])
+        frame_size = result.get("frame_size") or (1280, 720)
+        width, height = float(frame_size[0]), float(frame_size[1])
         points = list(keypoints)
         valid = lambda index: (
             len(points[index]) >= 3 and float(points[index][2]) >= 0.25
