@@ -37,6 +37,7 @@ class SlimeVRVMCReceiver:
         self._lock = threading.RLock()
         self._server: ThreadingOSCUDPServer | None = None
         self._thread: threading.Thread | None = None
+        self._stop_event: threading.Event | None = None
         self._packet_times: deque[float] = deque(maxlen=512)
         self._last_packet_at: float | None = None
         self._packets_received = 0
@@ -71,21 +72,31 @@ class SlimeVRVMCReceiver:
             ):
                 dispatcher.map(path, self._on_osc_message)
             server = ThreadingOSCUDPServer((self.host, self.port), dispatcher)
+            server.timeout = 0.25
+            stop_event = threading.Event()
             thread = threading.Thread(
-                target=server.serve_forever,
+                target=self._serve,
+                args=(server, stop_event),
                 name="Vectra-SlimeVR-VMC",
                 daemon=True,
             )
             self._server = server
             self._thread = thread
+            self._stop_event = stop_event
             try:
                 thread.start()
             except Exception:
                 self._server = None
                 self._thread = None
+                self._stop_event = None
                 server.server_close()
                 raise
             return self.address
+
+    @staticmethod
+    def _serve(server: ThreadingOSCUDPServer, stop_event: threading.Event) -> None:
+        while not stop_event.is_set():
+            server.handle_request()
 
     def _on_osc_message(self, address: str, *args: Any) -> None:
         self.handle_message(address, *args)
@@ -194,10 +205,13 @@ class SlimeVRVMCReceiver:
         """Stop the listener and release the UDP port."""
         with self._lock:
             server, thread = self._server, self._thread
+            stop_event = self._stop_event
             self._server = None
             self._thread = None
-        if server is not None:
-            server.shutdown()
-            server.server_close()
+            self._stop_event = None
+        if stop_event is not None:
+            stop_event.set()
         if thread is not None and thread.is_alive():
             thread.join(timeout=2.0)
+        if server is not None:
+            server.server_close()
