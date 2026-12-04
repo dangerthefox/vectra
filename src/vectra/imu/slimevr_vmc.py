@@ -45,6 +45,7 @@ class SlimeVRVMCReceiver:
         self._bones: dict[str, dict[str, Any]] = {}
         self._server_time_s: float | None = None
         self._skeleton_present = False
+        self._orientation_reference: dict[str, tuple[float, float, float, float]] = {}
 
     @property
     def running(self) -> bool:
@@ -181,6 +182,95 @@ class SlimeVRVMCReceiver:
         yaw = math.atan2(2.0 * (w * y + x * z), 1.0 - 2.0 * (x * x + y * y))
         roll = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (x * x + z * z))
         return tuple(math.degrees(value) for value in (yaw, pitch, roll))
+
+    @staticmethod
+    def _normalize_tracker_name(name: str) -> str:
+        return "".join(character for character in name.casefold() if character.isalnum())
+
+    @classmethod
+    def map_tracker_name(cls, name: str) -> str | None:
+        """Map common SlimeVR labels to Vectra's existing FBT tracker keys."""
+        normalized = cls._normalize_tracker_name(name)
+        aliases = {
+            "waist": "hip", "hip": "hip", "hips": "hip", "pelvis": "hip",
+            "chest": "chest", "upperchest": "chest", "torso": "chest",
+            "leftknee": "left_knee", "kneel": "left_knee",
+            "rightknee": "right_knee", "kneer": "right_knee",
+            "leftfoot": "left_foot", "leftankle": "left_foot", "footl": "left_foot",
+            "rightfoot": "right_foot", "rightankle": "right_foot", "footr": "right_foot",
+            "leftelbow": "left_elbow", "elbowl": "left_elbow",
+            "rightelbow": "right_elbow", "elbowr": "right_elbow",
+        }
+        return aliases.get(normalized)
+
+    @staticmethod
+    def _quaternion_multiply(
+        left: tuple[float, float, float, float],
+        right: tuple[float, float, float, float],
+    ) -> tuple[float, float, float, float]:
+        lx, ly, lz, lw = left
+        rx, ry, rz, rw = right
+        return (
+            lw * rx + lx * rw + ly * rz - lz * ry,
+            lw * ry - lx * rz + ly * rw + lz * rx,
+            lw * rz + lx * ry - ly * rx + lz * rw,
+            lw * rw - lx * rx - ly * ry - lz * rz,
+        )
+
+    @staticmethod
+    def _quaternion_inverse(
+        quaternion: tuple[float, float, float, float],
+    ) -> tuple[float, float, float, float]:
+        x, y, z, w = quaternion
+        norm_sq = sum(component * component for component in quaternion)
+        if norm_sq < 1e-12:
+            return (0.0, 0.0, 0.0, 1.0)
+        return (-x / norm_sq, -y / norm_sq, -z / norm_sq, w / norm_sq)
+
+    def calibrate_orientation(self) -> int:
+        """Capture current tracker orientations as neutral reference poses."""
+        with self._lock:
+            self._orientation_reference = {
+                name: tuple(pose["quaternion_xyzw"])
+                for name, pose in self._trackers.items()
+            }
+            return len(self._orientation_reference)
+
+    def reset_orientation(self) -> None:
+        """Clear neutral references so incoming VMC poses are used unzeroed."""
+        with self._lock:
+            self._orientation_reference.clear()
+
+    def fused_tracker_rotations(self) -> dict[str, list[float]]:
+        """Return calibrated SlimeVR rotations keyed by Vectra FBT tracker names.
+
+        Positions are deliberately not returned: the multi-camera solver remains
+        authoritative for world-space position while VMC supplies orientation.
+        """
+        with self._lock:
+            trackers = deepcopy(self._trackers)
+            references = dict(self._orientation_reference)
+        output: dict[str, list[float]] = {}
+        for source_name, pose in trackers.items():
+            target_name = self.map_tracker_name(source_name)
+            if target_name is None:
+                continue
+            current = tuple(pose["quaternion_xyzw"])
+            reference = references.get(source_name)
+            if reference is not None:
+                current = self._quaternion_multiply(
+                    current, self._quaternion_inverse(reference)
+                )
+                norm = math.sqrt(sum(component * component for component in current))
+                if norm > 1e-8:
+                    current = tuple(component / norm for component in current)
+            output[target_name] = list(self._quaternion_to_ypr(current))
+        return output
+
+    @property
+    def calibrated_tracker_count(self) -> int:
+        with self._lock:
+            return len(self._orientation_reference)
 
     def snapshot(self) -> dict[str, Any]:
         """Return an immutable-by-copy status snapshot for the GUI thread."""
