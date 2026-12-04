@@ -584,7 +584,7 @@ class MainWindow(QMainWindow):
         tracker_layout.addLayout(origin_form)
         reset_origin_button = QPushButton("Reset Skeleton Origin · 0, 0, 0")
         reset_origin_button.clicked.connect(
-            lambda: [spin.setValue(0.0) for spin in self.skeleton_offset_spins]
+            lambda _checked=False: [spin.setValue(0.0) for spin in self.skeleton_offset_spins]
         )
         tracker_layout.addWidget(reset_origin_button)
         layout.addWidget(tracker_group)
