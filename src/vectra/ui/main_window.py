@@ -438,6 +438,50 @@ class MainWindow(QMainWindow):
             group_layout.addWidget(detail)
             layout.addWidget(group)
 
+        imu_group, imu_layout = make_panel("IMU TRACKER")
+        imu_status = QLabel("●  VECTRA BRIDGE NOT CONNECTED")
+        imu_status.setObjectName("Muted")
+        imu_status.setStyleSheet("color: #e5a84b; font-weight: 700;")
+        self.imu_status_label = imu_status
+        imu_layout.addWidget(imu_status)
+        imu_form = QFormLayout()
+        self.imu_device_label = muted("ESP32 DevKit V1 · LSM6DS3")
+        imu_form.addRow("Device", self.imu_device_label)
+        self.imu_transport_label = muted(
+            "Waiting for an inbound IMU receiver. SlimeVR Server currently runs separately."
+        )
+        imu_form.addRow("Transport", self.imu_transport_label)
+        self.imu_yaw_label = muted("—")
+        self.imu_pitch_label = muted("—")
+        self.imu_roll_label = muted("—")
+        imu_form.addRow("Yaw", self.imu_yaw_label)
+        imu_form.addRow("Pitch", self.imu_pitch_label)
+        imu_form.addRow("Roll", self.imu_roll_label)
+        self.imu_rate_label = muted("—")
+        imu_form.addRow("Update rate", self.imu_rate_label)
+        imu_layout.addLayout(imu_form)
+        imu_actions = QHBoxLayout()
+        self.imu_calibrate_button = QPushButton("Calibrate")
+        self.imu_calibrate_button.setEnabled(False)
+        self.imu_calibrate_button.setToolTip(
+            "Available after Vectra receives live IMU orientation data."
+        )
+        imu_actions.addWidget(self.imu_calibrate_button)
+        self.imu_reset_button = QPushButton("Reset Orientation")
+        self.imu_reset_button.setEnabled(False)
+        self.imu_reset_button.setToolTip(
+            "Available after Vectra receives live IMU orientation data."
+        )
+        imu_actions.addWidget(self.imu_reset_button)
+        imu_layout.addLayout(imu_actions)
+        self.imu_fusion_checkbox = QCheckBox("Use IMU orientation in skeleton fusion")
+        self.imu_fusion_checkbox.setEnabled(False)
+        self.imu_fusion_checkbox.setToolTip(
+            "Fusion will be enabled once the Vectra IMU receiver and calibration are implemented."
+        )
+        imu_layout.addWidget(self.imu_fusion_checkbox)
+        layout.addWidget(imu_group)
+
         filter_group, filter_layout = make_panel("ONE-EURO PARAMETERS")
         filter_form = QFormLayout()
         self.filter_min_cutoff = QDoubleSpinBox()
