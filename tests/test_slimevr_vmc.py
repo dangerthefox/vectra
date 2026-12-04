@@ -138,3 +138,16 @@ def test_new_tracker_after_calibration_is_not_fused_without_neutral_offset():
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     )
     assert set(receiver.fused_tracker_rotations()) == {"hip"}
+
+
+
+def test_calibration_round_trips_and_rejects_invalid_entries():
+    receiver = SlimeVRVMCReceiver(port=39540)
+    assert receiver.load_calibration({
+        "Waist": [0.0, 0.0, 0.0, 2.0],
+        "Unknown": [0.0, 0.0, 0.0, 1.0],
+        "Chest": [float("nan"), 0.0, 0.0, 1.0],
+        "Left Foot": [0.0, 0.0, 0.0, 0.0],
+    }) == 1
+    saved = receiver.export_calibration()
+    assert saved == {"Waist": [0.0, 0.0, 0.0, 1.0]}
