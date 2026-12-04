@@ -253,6 +253,36 @@ class SlimeVRVMCReceiver:
             }
             return len(self._orientation_reference)
 
+    def export_calibration(self) -> dict[str, list[float]]:
+        """Return neutral references in a JSON-serializable representation."""
+        with self._lock:
+            return {
+                name: list(quaternion)
+                for name, quaternion in self._orientation_reference.items()
+            }
+
+    def load_calibration(self, data: dict[str, Any]) -> int:
+        """Load validated neutral references from a saved Vectra settings file."""
+        references: dict[str, tuple[float, float, float, float]] = {}
+        for name, raw in data.items():
+            if not isinstance(name, str) or self.map_tracker_name(name) is None:
+                continue
+            if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+                continue
+            try:
+                quaternion = tuple(float(value) for value in raw)
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(value) for value in quaternion):
+                continue
+            norm = math.sqrt(sum(value * value for value in quaternion))
+            if norm < 1e-8:
+                continue
+            references[name] = tuple(value / norm for value in quaternion)
+        with self._lock:
+            self._orientation_reference = references
+            return len(references)
+
     def reset_orientation(self) -> None:
         """Clear neutral references so incoming VMC poses are used unzeroed."""
         with self._lock:
