@@ -920,7 +920,8 @@ class MainWindow(QMainWindow):
         if receiver is None:
             return
         receiver.reset_orientation()
-        self.statusBar().showMessage("SlimeVR orientation offsets cleared")
+        self.imu_fusion_checkbox.setChecked(False)
+        self.statusBar().showMessage("SlimeVR neutral offsets cleared · recalibrate before fusion")
         self._refresh_imu_status()
 
     def _refresh_imu_status(self) -> None:
@@ -958,8 +959,11 @@ class MainWindow(QMainWindow):
         }
         has_live_orientation = bool(snapshot["connected"] and mapped_trackers)
         self.imu_calibrate_button.setEnabled(has_live_orientation)
-        self.imu_reset_button.setEnabled(receiver.calibrated_tracker_count > 0)
-        self.imu_fusion_checkbox.setEnabled(has_live_orientation)
+        calibrated_count = receiver.calibrated_tracker_count
+        self.imu_reset_button.setEnabled(calibrated_count > 0)
+        self.imu_fusion_checkbox.setEnabled(
+            has_live_orientation and calibrated_count > 0
+        )
         self.imu_rate_label.setText(
             f"{snapshot['packet_rate_hz']:.0f} packets/s · {snapshot['packets_received']} total"
         )
