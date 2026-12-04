@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         self._camera_empty: QLabel | None = None
         self.runtime = DemoTrackingRuntime()
         self._slimevr_receiver: SlimeVRVMCReceiver | None = None
+        self._imu_only_mode = False
         self._slimevr_calibration_path = config.config_dir / "slimevr_vmc_calibration.json"
         self._slimevr_port_settings = config.config_dir / "slimevr_vmc_port.txt"
         self._imu_status_timer = QTimer(self)
@@ -577,6 +578,13 @@ class MainWindow(QMainWindow):
         self.start_button.clicked.connect(self._toggle_live_pose)
         self.live_pose_button = self.start_button
         layout.addWidget(self.start_button)
+        self.imu_only_button = QPushButton("Start IMU-Only Mode · No Camera Calibration")
+        self.imu_only_button.setToolTip(
+            "Run a waist-orientation monitor using SlimeVR without loading camera calibration. "
+            "A single IMU does not provide full-body position or a 3D skeleton."
+        )
+        self.imu_only_button.clicked.connect(self._toggle_imu_only_mode)
+        layout.addWidget(self.imu_only_button)
         monitor_button = QPushButton("Open Live Tracking Monitor")
         monitor_button.clicked.connect(self._show_tracking_monitor)
         layout.addWidget(monitor_button)
@@ -852,6 +860,51 @@ class MainWindow(QMainWindow):
         if callable(frame):
             frame()
 
+    def _toggle_imu_only_mode(self) -> None:
+        """Start a calibration-free IMU orientation session (not camera FBT)."""
+        if self._imu_only_mode:
+            self._imu_only_mode = False
+            self.imu_only_button.setText("Start IMU-Only Mode · No Camera Calibration")
+            self.start_button.setEnabled(True)
+            self.viewport_status.setText("IMU-only session stopped · waiting for reconstructed 3D joints…")
+            self.session_label.setText("●  IDLE")
+            self._tracking_state = "Idle"
+            self.statusBar().showMessage("IMU-only mode stopped")
+            self._refresh_inspector()
+            return
+
+        receiver = self._slimevr_receiver
+        if receiver is None or not receiver.running:
+            QMessageBox.information(
+                self, "SlimeVR receiver is not running",
+                "Start the SlimeVR VMC receiver and confirm that live tracker packets are arriving first.",
+            )
+            return
+        snapshot = receiver.snapshot()
+        rotations = receiver.fused_tracker_rotations()
+        if not snapshot["connected"] or "hip" not in rotations:
+            QMessageBox.information(
+                self, "Waist tracker not ready",
+                "Vectra needs a live, recognized, neutrally calibrated waist/hip tracker. "
+                "Put on the tracker, wait for VMC packets, then click Calibrate Neutral Pose.",
+            )
+            return
+
+        self._imu_only_mode = True
+        self.imu_only_button.setText("Stop IMU-Only Mode")
+        self.start_button.setEnabled(False)
+        self._tracking_state = "IMU Only · Hip Orientation"
+        self.session_label.setText("●  IMU ONLY · LIVE")
+        self.viewport_status.setText(
+            "IMU-ONLY MODE · LIVE HIP ORIENTATION\n"
+            "No camera calibration required. One IMU provides orientation only — "
+            "no 3D body position or full-body skeleton."
+        )
+        self.statusBar().showMessage(
+            "IMU-only mode active · SlimeVR hip orientation is live; camera tracking is not running"
+        )
+        self._refresh_inspector()
+
     def _start_imu_receiver(self) -> None:
         """Listen for SlimeVR's VMC OSC output on the configured UDP port."""
         if self._slimevr_receiver is not None and self._slimevr_receiver.running:
@@ -1043,6 +1096,20 @@ class MainWindow(QMainWindow):
             self.imu_yaw_label.setText(f"{yaw:+.1f}°")
             self.imu_pitch_label.setText(f"{pitch:+.1f}°")
             self.imu_roll_label.setText(f"{roll:+.1f}°")
+        if self._imu_only_mode:
+            rotations = receiver.fused_tracker_rotations()
+            hip_rotation = rotations.get("hip")
+            if hip_rotation is None or not snapshot["connected"]:
+                self.viewport_status.setText(
+                    "IMU-ONLY MODE · WAITING FOR LIVE CALIBRATED HIP ORIENTATION"
+                )
+            else:
+                self.viewport_status.setText(
+                    "IMU-ONLY MODE · LIVE HIP ORIENTATION\n"
+                    f"Roll {hip_rotation[0]:+.1f}° · Pitch {hip_rotation[1]:+.1f}° · "
+                    f"Yaw {hip_rotation[2]:+.1f}°\n"
+                    "No camera calibration required · no full-body skeleton or position data"
+                )
 
     def _set_filter_min_cutoff(self, value: float) -> None:
         self.runtime.filters.set_parameters(min_cutoff=value)
