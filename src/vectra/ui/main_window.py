@@ -985,6 +985,7 @@ class MainWindow(QMainWindow):
         self._last_live_trackers = {}
         self.start_button.setEnabled(False)
         self.imu_only_button.setEnabled(False)
+        self.pose_engine_combo.setEnabled(False)
         self.camera_uncalibrated_button.setText("Stop Uncalibrated Camera Tracking")
         self.session_label.setText("●  CAMERA · 2D · UNCALIBRATED")
         self.viewport_status.setText(
@@ -1082,6 +1083,7 @@ class MainWindow(QMainWindow):
         self._pose_model_loaded = False
         self.start_button.setEnabled(True)
         self.imu_only_button.setEnabled(True)
+        self.pose_engine_combo.setEnabled(True)
         self.camera_uncalibrated_button.setEnabled(True)
         self.camera_uncalibrated_button.setText(
             "Start Camera Tracking · No Calibration (2D)"
