@@ -477,23 +477,25 @@ class MainWindow(QMainWindow):
         self.imu_connect_button.clicked.connect(self._toggle_imu_receiver)
         imu_layout.addWidget(self.imu_connect_button)
         imu_actions = QHBoxLayout()
-        self.imu_calibrate_button = QPushButton("Calibrate")
+        self.imu_calibrate_button = QPushButton("Calibrate Neutral Pose")
         self.imu_calibrate_button.setEnabled(False)
         self.imu_calibrate_button.setToolTip(
-            "VMC reception is active; orientation calibration/fusion is a separate next step."
+            "Hold a neutral stance, then capture the current SlimeVR tracker orientations."
         )
+        self.imu_calibrate_button.clicked.connect(self._calibrate_imu_orientation)
         imu_actions.addWidget(self.imu_calibrate_button)
-        self.imu_reset_button = QPushButton("Reset Orientation")
+        self.imu_reset_button = QPushButton("Reset Calibration")
         self.imu_reset_button.setEnabled(False)
         self.imu_reset_button.setToolTip(
-            "Orientation reset is not yet wired to the camera/IMU fusion solver."
+            "Clear the saved neutral orientation offsets."
         )
+        self.imu_reset_button.clicked.connect(self._reset_imu_orientation)
         imu_actions.addWidget(self.imu_reset_button)
         imu_layout.addLayout(imu_actions)
         self.imu_fusion_checkbox = QCheckBox("Use IMU orientation in skeleton fusion")
         self.imu_fusion_checkbox.setEnabled(False)
         self.imu_fusion_checkbox.setToolTip(
-            "The VMC stream is received and displayed; fusion mapping is not enabled yet."
+            "Use SlimeVR rotations for matching FBT trackers while retaining camera-derived positions."
         )
         imu_layout.addWidget(self.imu_fusion_checkbox)
         layout.addWidget(imu_group)
@@ -892,6 +894,28 @@ class MainWindow(QMainWindow):
         else:
             self._start_imu_receiver()
 
+    def _calibrate_imu_orientation(self) -> None:
+        receiver = self._slimevr_receiver
+        if receiver is None or not receiver.running:
+            return
+        count = receiver.calibrate_orientation()
+        if count == 0:
+            self.statusBar().showMessage("No SlimeVR tracker orientations available to calibrate")
+            return
+        self.imu_fusion_checkbox.setChecked(True)
+        self.statusBar().showMessage(
+            f"SlimeVR neutral orientation captured · {count} tracker(s)"
+        )
+        self._refresh_imu_status()
+
+    def _reset_imu_orientation(self) -> None:
+        receiver = self._slimevr_receiver
+        if receiver is None:
+            return
+        receiver.reset_orientation()
+        self.statusBar().showMessage("SlimeVR orientation offsets cleared")
+        self._refresh_imu_status()
+
     def _refresh_imu_status(self) -> None:
         """Refresh the VMC status/readouts from a thread-safe receiver snapshot."""
         receiver = self._slimevr_receiver
@@ -902,6 +926,9 @@ class MainWindow(QMainWindow):
         bones = snapshot["bones"]
         age = snapshot["last_packet_age_s"]
         if not snapshot["ever_received"]:
+            self.imu_calibrate_button.setEnabled(False)
+            self.imu_reset_button.setEnabled(False)
+            self.imu_fusion_checkbox.setEnabled(False)
             self.imu_status_label.setText("●  LISTENING · NO VMC DATA")
             self.imu_status_label.setStyleSheet("color: #e5a84b; font-weight: 700;")
             self.imu_rate_label.setText("0 packets/s")
@@ -918,6 +945,14 @@ class MainWindow(QMainWindow):
                 f"●  CONNECTED · {len(trackers)} TRACKER(S) · {len(bones)} BONES"
             )
             self.imu_status_label.setStyleSheet("color: #4ade80; font-weight: 700;")
+        mapped_trackers = {
+            name for name in trackers
+            if receiver.map_tracker_name(name) is not None
+        }
+        has_live_orientation = bool(snapshot["connected"] and mapped_trackers)
+        self.imu_calibrate_button.setEnabled(has_live_orientation)
+        self.imu_reset_button.setEnabled(receiver.calibrated_tracker_count > 0)
+        self.imu_fusion_checkbox.setEnabled(has_live_orientation)
         self.imu_rate_label.setText(
             f"{snapshot['packet_rate_hz']:.0f} packets/s · {snapshot['packets_received']} total"
         )
@@ -1095,6 +1130,12 @@ class MainWindow(QMainWindow):
             name: value for name, value in result.get("rotations", {}).items()
             if name in enabled
         }
+        if self.imu_fusion_checkbox.isChecked() and self._slimevr_receiver is not None:
+            imu_rotations = self._slimevr_receiver.fused_tracker_rotations()
+            rotations.update({
+                name: value for name, value in imu_rotations.items()
+                if name in enabled
+            })
         self._last_live_trackers = enabled
         self._update_tracker_readouts(enabled)
         self._filter_active = bool(enabled)
