@@ -15,7 +15,7 @@ import time
 from typing import Any
 
 from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import ThreadingOSCUDPServer
+from pythonosc.osc_server import BlockingOSCUDPServer
 
 
 class SlimeVRVMCReceiver:
@@ -35,7 +35,7 @@ class SlimeVRVMCReceiver:
         if self.stale_after_s <= 0:
             raise ValueError("stale_after_s must be positive.")
         self._lock = threading.RLock()
-        self._server: ThreadingOSCUDPServer | None = None
+        self._server: BlockingOSCUDPServer | None = None
         self._thread: threading.Thread | None = None
         self._stop_event: threading.Event | None = None
         self._packet_times: deque[float] = deque(maxlen=512)
@@ -71,7 +71,7 @@ class SlimeVRVMCReceiver:
                 "/VMC/Ext/Bone/Pos",
             ):
                 dispatcher.map(path, self._on_osc_message)
-            server = ThreadingOSCUDPServer((self.host, self.port), dispatcher)
+            server = BlockingOSCUDPServer((self.host, self.port), dispatcher)
             server.timeout = 0.25
             stop_event = threading.Event()
             thread = threading.Thread(
@@ -94,7 +94,7 @@ class SlimeVRVMCReceiver:
             return self.address
 
     @staticmethod
-    def _serve(server: ThreadingOSCUDPServer, stop_event: threading.Event) -> None:
+    def _serve(server: BlockingOSCUDPServer, stop_event: threading.Event) -> None:
         while not stop_event.is_set():
             server.handle_request()
 
