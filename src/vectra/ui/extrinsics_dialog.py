@@ -54,7 +54,6 @@ class ExtrinsicsWizardDialog(QDialog):
         self.marker_visible: dict[str, bool] = {}
         self.packet_received.connect(self._store_packet)
         self.camera_state_received.connect(self._update_status)
-        self.camera_error_received.connect(self.status.setText)
 
         for camera_id, _source, name, _fingerprint in cameras:
             safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_") or "camera"
@@ -130,6 +129,7 @@ class ExtrinsicsWizardDialog(QDialog):
         self.status = QLabel("Connecting to cameras…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.camera_error_received.connect(self.status.setText)
         self.diagnostics_timer = QTimer(self)
         self.diagnostics_timer.setInterval(350)
         self.diagnostics_timer.timeout.connect(self._refresh_diagnostics)
