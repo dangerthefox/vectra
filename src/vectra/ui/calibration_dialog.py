@@ -90,8 +90,10 @@ class CalibrationWizardDialog(QDialog):
         self.worker = preview_worker or CameraPreviewWorker(
             source, self, sha256_fingerprint=sha256_fingerprint
         )
-        # store_frame renders the raw image with marker overlays; do not let the
-        # later unannotated frame_ready signal overwrite that preview.
+        # Process raw frames in the GUI thread so marker detection and preview
+        # updates are safe. Connect before starting an owned worker; an existing
+        # main-window preview worker can be connected immediately as well.
+        self.worker.raw_frame_ready.connect(self.store_frame)
         self.worker.error_occurred.connect(self.show_error)
         self.worker.connection_changed.connect(self.connection_status.setText)
         if self._owns_worker:
