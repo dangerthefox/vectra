@@ -661,11 +661,40 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _open_room_marker_map(self) -> None:
-        """Open the persistent room-wide ArUco marker layout editor."""
-        dialog = RoomMarkerMapDialog(config.calibrations_dir / "room_map.json", self)
+        """Open the room map editor and offer a live reference-camera auto-map."""
+        cameras = []
+        for key in self._camera_cards:
+            if isinstance(key, int):
+                source = key
+                label = f"USB Camera {key + 1}"
+            elif isinstance(key, str) and key.startswith("network:") and "://" in key:
+                source = key.removeprefix("network:")
+                profile = self._network_by_url.get(source)
+                label = profile.name if profile else "Network Camera"
+            else:
+                continue
+            cameras.append((label, source))
+        preview = None
+        camera_name = ""
+        if cameras:
+            selected, accepted = QInputDialog.getItem(
+                self, "Room map reference camera",
+                "Choose the camera that can see the most room markers:",
+                [item[0] for item in cameras], 0, False,
+            )
+            if accepted:
+                camera_name, source = next(item for item in cameras if item[0] == selected)
+                preview = self._preview_workers.get(source)
+                if preview is None:
+                    self._toggle_preview(source)
+                    preview = self._preview_workers.get(source)
+        dialog = RoomMarkerMapDialog(
+            config.calibrations_dir / "room_map.json", self,
+            preview_worker=preview, camera_name=camera_name,
+        )
         if dialog.exec():
             self.statusBar().showMessage(
-                "Room marker map saved · fixed marker positions will be used for camera localization"
+                "Room marker map saved · fixed marker layout is ready for camera localization"
             )
 
     def _open_calibration_wizard(self) -> None:
