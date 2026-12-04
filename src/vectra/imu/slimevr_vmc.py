@@ -275,13 +275,14 @@ class SlimeVRVMCReceiver:
                 continue
             current = tuple(pose["quaternion_xyzw"])
             reference = references.get(source_name)
-            if reference is not None:
-                current = self._quaternion_multiply(
-                    current, self._quaternion_inverse(reference)
-                )
-                norm = math.sqrt(sum(component * component for component in current))
-                if norm > 1e-8:
-                    current = tuple(component / norm for component in current)
+            if reference is None:
+                continue
+            current = self._quaternion_multiply(
+                current, self._quaternion_inverse(reference)
+            )
+            norm = math.sqrt(sum(component * component for component in current))
+            if norm > 1e-8:
+                current = tuple(component / norm for component in current)
             yaw, pitch, roll = self._quaternion_to_ypr(current)
             # Match SkeletonSolver/OSC tracker's [Z, X, Y] ordering.
             output[target_name] = [roll, pitch, yaw]
