@@ -109,9 +109,11 @@ class MainWindow(QMainWindow):
         self._slimevr_receiver: SlimeVRVMCReceiver | None = None
         self._imu_only_mode = False
         self._uncalibrated_worker = None
-        self._uncalibrated_source = None
-        self._uncalibrated_packet_slot = None
-        self._uncalibrated_started_preview = False
+        self._uncalibrated_sources: list[int | str] = []
+        self._uncalibrated_packet_slots: dict[int | str, object] = {}
+        self._uncalibrated_keypoints: dict[str, object] = {}
+        self._uncalibrated_bboxes: dict[str, object] = {}
+        self._uncalibrated_diagnostics: dict[str, object] = {}
         self._slimevr_calibration_path = config.config_dir / "slimevr_vmc_calibration.json"
         self._slimevr_port_settings = config.config_dir / "slimevr_vmc_port.txt"
         self._imu_status_timer = QTimer(self)
@@ -877,22 +879,22 @@ class MainWindow(QMainWindow):
             frame()
 
     def _toggle_uncalibrated_camera_tracking(self) -> None:
-        """Run image-space pose detection from one camera without calibration."""
+        """Run independent 2D pose detection on every connected camera without calibration."""
         if self._uncalibrated_worker is not None:
             worker = self._uncalibrated_worker
             if worker.isRunning():
-                if self._uncalibrated_source is not None and self._uncalibrated_packet_slot is not None:
-                    preview = self._preview_workers.get(self._uncalibrated_source)
+                for source, slot in tuple(self._uncalibrated_packet_slots.items()):
+                    preview = self._preview_workers.get(source)
                     if preview is not None:
                         try:
-                            preview.frame_packet_ready.disconnect(self._uncalibrated_packet_slot)
+                            preview.frame_packet_ready.disconnect(slot)
                         except (RuntimeError, TypeError):
                             pass
-                self._uncalibrated_packet_slot = None
+                self._uncalibrated_packet_slots.clear()
                 worker.stop()
                 self.camera_uncalibrated_button.setText("Stopping camera pose…")
                 self.camera_uncalibrated_button.setEnabled(False)
-                self.statusBar().showMessage("Stopping uncalibrated camera pose detector…")
+                self.statusBar().showMessage("Stopping uncalibrated multi-camera pose detector…")
                 return
             self._uncalibrated_worker = None
 
@@ -903,54 +905,18 @@ class MainWindow(QMainWindow):
             )
             return
 
-        candidates = []
-        for key in self._camera_cards:
-            if isinstance(key, int):
-                candidates.append(key)
-            elif isinstance(key, str) and key.startswith("network:"):
-                source = key.removeprefix("network:")
-                if "://" in source:
-                    candidates.append(source)
-        if not candidates:
+        sources = [
+            key if isinstance(key, int) else str(key).removeprefix("network:")
+            for key in self._camera_cards
+            if isinstance(key, int) or (
+                isinstance(key, str) and key.startswith("network:")
+                and "://" in str(key).removeprefix("network:")
+            )
+        ]
+        if not sources:
             QMessageBox.information(
-                self, "No live camera",
+                self, "No live cameras",
                 "Connect or add at least one live USB or network camera first.",
-            )
-            return
-
-        if len(candidates) == 1:
-            source = candidates[0]
-        else:
-            labels = []
-            source_by_label = {}
-            for candidate in candidates:
-                profile = self._network_by_url.get(candidate) if isinstance(candidate, str) else None
-                label = (
-                    profile.name if profile is not None
-                    else f"USB Camera {candidate + 1}" if isinstance(candidate, int)
-                    else str(candidate)
-                )
-                if label in source_by_label:
-                    label = f"{label} · {candidate}"
-                labels.append(label)
-                source_by_label[label] = candidate
-            selected, accepted = QInputDialog.getItem(
-                self, "Choose camera for uncalibrated tracking",
-                "Run image-space pose detection on:", labels, 0, False,
-            )
-            if not accepted:
-                return
-            source = source_by_label[selected]
-        preview = self._preview_workers.get(source)
-        started_preview = False
-        if preview is None:
-            self._toggle_preview(source)
-            preview = self._preview_workers.get(source)
-            started_preview = preview is not None
-        if preview is None:
-            QMessageBox.warning(
-                self, "Camera unavailable",
-                "Vectra could not start the selected camera preview. Check its connection and try again.",
             )
             return
 
@@ -964,22 +930,55 @@ class MainWindow(QMainWindow):
                 directml_model=self._directml_model_path,
                 directml_device_id=self._directml_device_id,
             )
-            from vectra.pose.single_camera_worker import SingleCameraPoseWorker
-            worker = SingleCameraPoseWorker(estimator, self)
+            from vectra.pose.single_camera_worker import UncalibratedCameraPoseWorker
+            worker = UncalibratedCameraPoseWorker(estimator, self)
         except (OSError, ValueError, RuntimeError, TypeError) as error:
             QMessageBox.warning(self, "Could not start pose detector", str(error))
             return
 
-        slot = lambda packet, target=worker: target.submit_frame(packet.frame)
-        preview.frame_packet_ready.connect(slot, Qt.ConnectionType.DirectConnection)
+        started_sources: list[int | str] = []
+        preview_workers = {}
+        for source in sources:
+            preview = self._preview_workers.get(source)
+            if preview is None:
+                self._toggle_preview(source)
+                preview = self._preview_workers.get(source)
+                if preview is not None:
+                    started_sources.append(source)
+            if preview is None:
+                for started_source in started_sources:
+                    self._stop_preview(started_source)
+                QMessageBox.warning(
+                    self, "Camera unavailable",
+                    f"Could not start camera {source}. Check its connection and try again.",
+                )
+                return
+            preview_workers[source] = preview
+
+        self._uncalibrated_sources = list(sources)
+        self._uncalibrated_keypoints.clear()
+        self._uncalibrated_bboxes.clear()
+        self._uncalibrated_diagnostics.clear()
+        self._tracking_camera_sources = {
+            str(source): source for source in sources
+        }
+        for source, preview in preview_workers.items():
+            camera_id = str(source)
+            slot = (
+                lambda packet, cid=camera_id, target=worker:
+                target.submit_frame(cid, packet.frame)
+            )
+            preview.frame_packet_ready.connect(
+                slot, Qt.ConnectionType.DirectConnection
+            )
+            self._uncalibrated_packet_slots[source] = slot
+
         worker.pose_ready.connect(self._on_uncalibrated_camera_pose)
         worker.status_changed.connect(self._on_uncalibrated_camera_status)
         worker.error_occurred.connect(self._live_pose_error)
         worker.finished.connect(self._uncalibrated_camera_finished)
-        self._uncalibrated_source = source
-        self._uncalibrated_packet_slot = slot
-        self._uncalibrated_started_preview = started_preview
         self._uncalibrated_worker = worker
+        self._uncalibrated_started_preview = bool(started_sources)
         self._tracking_state = "Uncalibrated Camera · 2D"
         self._pose_model_loaded = False
         self._last_live_trackers = {}
@@ -988,15 +987,18 @@ class MainWindow(QMainWindow):
         self.pose_engine_combo.setEnabled(False)
         self.camera_uncalibrated_button.setText("Stop Uncalibrated Camera Tracking")
         self.session_label.setText("●  CAMERA · 2D · UNCALIBRATED")
+        self.viewport_widget.set_skeleton({})
         self.viewport_status.setText(
-            "UNCALIBRATED CAMERA TRACKING · IMAGE-SPACE 2D\n"
-            "Loading detector… No calibration file required. This is not 3D tracking."
+            "UNCALIBRATED MULTI-CAMERA MODE · INDEPENDENT 2D VIEWS\n"
+            f"Running pose detection on {len(sources)} camera(s). No calibration file required.\n"
+            "Each view is processed separately; no depth or 3D fusion is performed."
         )
+        self.tracking_metrics_label.setText("2D inference: waiting for camera frames")
         self._tracking_monitor_message(
-            "UNCALIBRATED CAMERA MODE\n"
-            f"Source: {source}\n"
-            "Pose inference runs on one camera view. No intrinsics/extrinsics, depth, "
-            "world-space positions, or multi-camera triangulation are used."
+            "UNCALIBRATED MULTI-CAMERA MODE · 2D ONLY\n"
+            + "\n".join(f"Camera: {source}" for source in sources)
+            + "\nEach camera runs independent 2D pose detection. No intrinsics/extrinsics, "
+            "cross-camera identity matching, depth, world-space positions, or 3D triangulation."
         )
         self._refresh_inspector()
         worker.start()
@@ -1004,75 +1006,86 @@ class MainWindow(QMainWindow):
     def _on_uncalibrated_camera_status(self, message: str) -> None:
         self._pose_model_loaded = "ready" in message.casefold()
         self._tracking_monitor_message(
-            "UNCALIBRATED CAMERA MODE · 2D ONLY\n" + message
+            "UNCALIBRATED MULTI-CAMERA MODE · 2D ONLY\n" + message
         )
         self.statusBar().showMessage(message)
         self._refresh_inspector()
 
     def _on_uncalibrated_camera_pose(self, result: dict) -> None:
+        camera_id = str(result.get("camera_id", ""))
+        if camera_id not in self._tracking_camera_sources:
+            return
         keypoints = result.get("keypoints")
         if keypoints is None:
-            self.viewport_widget.set_skeleton({})
-            self.viewport_status.setText(
-                "UNCALIBRATED CAMERA MODE · NO PERSON DETECTED\n"
-                "Move fully into the camera view and improve lighting."
-            )
-            return
-        frame_size = result.get("frame_size") or (1280, 720)
-        width, height = float(frame_size[0]), float(frame_size[1])
-        points = list(keypoints)
-        valid = lambda index: (
-            len(points[index]) >= 3 and float(points[index][2]) >= 0.25
-        )
-        def joint(index):
-            if not valid(index):
-                return None
-            x, y = float(points[index][0]), float(points[index][1])
-            return [(x / width - 0.5) * 1.8, (1.0 - y / height) * 1.8, 0.0]
-        def midpoint(first, second):
-            a, b = joint(first), joint(second)
-            return None if a is None or b is None else [
-                (a[i] + b[i]) / 2.0 for i in range(3)
-            ]
-        mapped = {
-            "head": joint(0),
-            "chest": midpoint(5, 6),
-            "left_elbow": joint(7),
-            "left_hand": joint(9),
-            "right_elbow": joint(8),
-            "right_hand": joint(10),
-            "hip": midpoint(11, 12),
-            "left_knee": joint(13),
-            "left_foot": joint(15),
-            "right_knee": joint(14),
-            "right_foot": joint(16),
+            self._uncalibrated_keypoints.pop(camera_id, None)
+            self._uncalibrated_bboxes.pop(camera_id, None)
+        else:
+            self._uncalibrated_keypoints[camera_id] = keypoints
+            bbox = result.get("bbox")
+            if bbox is not None:
+                self._uncalibrated_bboxes[camera_id] = bbox
+            else:
+                self._uncalibrated_bboxes.pop(camera_id, None)
+        self._uncalibrated_diagnostics[camera_id] = {
+            "frame_size": result.get("frame_size") or (1280, 720)
         }
-        skeleton = {name: value for name, value in mapped.items() if value is not None}
-        self.viewport_widget.set_skeleton(skeleton)
+        self._draw_camera_pose_overlays(
+            self._uncalibrated_keypoints,
+            self._uncalibrated_bboxes,
+            self._uncalibrated_diagnostics,
+        )
+        total_keypoints = sum(
+            sum(float(point[2]) >= 0.2 for point in points)
+            for points in self._uncalibrated_keypoints.values()
+        )
+        self.viewport_widget.set_skeleton({})
+        if keypoints is None:
+            status = f"{camera_id}: no person detected"
+        else:
+            status = (
+                f"{camera_id}: {sum(float(point[2]) >= 0.2 for point in keypoints)} "
+                f"visible keypoints · confidence {result.get('confidence', 0.0):.2f}"
+            )
         self.viewport_status.setText(
-            f"UNCALIBRATED CAMERA MODE · 2D IMAGE-SPACE POSE · "
-            f"{len(skeleton)} KEYPOINTS\n"
-            "Approximate camera-view skeleton only · no depth or world-space 3D"
+            "UNCALIBRATED MULTI-CAMERA MODE · 2D IMAGE-SPACE POSES\n"
+            f"Active camera views: {len(self._uncalibrated_keypoints)} / "
+            f"{len(self._uncalibrated_sources)} · visible keypoints: {total_keypoints}\n"
+            + status + "\n"
+            "Camera previews show 2D skeleton overlays. This is not calibrated 3D tracking."
         )
         self.tracking_metrics_label.setText(
-            f"2D inference: {result.get('inference_ms', 0.0):.1f} ms · "
+            f"{camera_id} inference: {result.get('inference_ms', 0.0):.1f} ms · "
             f"confidence: {result.get('confidence', 0.0):.2f}"
         )
         self._tracking_monitor_message(
-            "UNCALIBRATED CAMERA MODE · 2D ONLY\n"
-            f"Detected keypoints: {len(skeleton)} / 11\n"
+            "UNCALIBRATED MULTI-CAMERA MODE · 2D ONLY\n"
+            f"Camera: {camera_id}\n"
+            f"Visible keypoints: {0 if keypoints is None else sum(float(point[2]) >= 0.2 for point in keypoints)} / 17\n"
             f"Person confidence: {result.get('confidence', 0.0):.2f}\n"
             f"Inference: {result.get('inference_ms', 0.0):.1f} ms\n"
-            "No camera calibration, depth, metric positions, or 3D reconstruction."
+            "Independent per-camera detection only. No calibration, depth, metric positions, "
+            "or 3D reconstruction."
         )
 
     def _uncalibrated_camera_finished(self) -> None:
         worker = self._uncalibrated_worker
         if worker is not None:
             worker.wait()
+        for source, slot in tuple(self._uncalibrated_packet_slots.items()):
+            preview = self._preview_workers.get(source)
+            if preview is not None:
+                try:
+                    preview.frame_packet_ready.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
+        self._uncalibrated_packet_slots.clear()
+        self._draw_camera_pose_overlays({})
         self._uncalibrated_worker = None
-        self._uncalibrated_source = None
-        self._uncalibrated_packet_slot = None
+        self._uncalibrated_sources.clear()
+        self._uncalibrated_keypoints.clear()
+        self._uncalibrated_bboxes.clear()
+        self._uncalibrated_diagnostics.clear()
+        self._tracking_camera_sources.clear()
         self._uncalibrated_started_preview = False
         self.viewport_widget.set_skeleton({})
         self.viewport_status.setText("Waiting for reconstructed 3D joints…")
@@ -2217,6 +2230,12 @@ class MainWindow(QMainWindow):
         )
         if source in self._camera_popouts:
             self._camera_popouts[source].set_frame(image)
+        if source in self._uncalibrated_sources:
+            self._draw_camera_pose_overlays(
+                self._uncalibrated_keypoints,
+                self._uncalibrated_bboxes,
+                self._uncalibrated_diagnostics,
+            )
 
     def _draw_camera_pose_overlays(
         self,
@@ -2354,13 +2373,14 @@ class MainWindow(QMainWindow):
             self._pose_worker = None
         if self._uncalibrated_worker is not None:
             worker = self._uncalibrated_worker
-            if self._uncalibrated_source is not None and self._uncalibrated_packet_slot is not None:
-                preview = self._preview_workers.get(self._uncalibrated_source)
+            for source, slot in tuple(self._uncalibrated_packet_slots.items()):
+                preview = self._preview_workers.get(source)
                 if preview is not None:
                     try:
-                        preview.frame_packet_ready.disconnect(self._uncalibrated_packet_slot)
+                        preview.frame_packet_ready.disconnect(slot)
                     except (RuntimeError, TypeError):
                         pass
+            self._uncalibrated_packet_slots.clear()
             worker.stop()
             worker.wait()
             self._uncalibrated_worker = None
