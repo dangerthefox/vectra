@@ -4,21 +4,29 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+import cv2
+import numpy as np
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
     QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
 )
 
-from vectra.calibration.room_map import RoomMap, RoomMarker, load_room_map, save_room_map
+from vectra.calibration.room_map import (
+    RoomMap, RoomMarker, build_room_map_from_reference_view,
+    load_room_map, save_room_map,
+)
 
 
 class RoomMarkerMapDialog(QDialog):
     """Edit marker IDs and measured room-space poses."""
 
-    def __init__(self, path: str | Path, parent=None) -> None:
+    def __init__(self, path: str | Path, parent=None, *, preview_worker=None, camera_name="") -> None:
         super().__init__(parent)
         self.path = Path(path)
+        self.preview_worker = preview_worker
+        self.camera_name = camera_name or "Reference camera"
+        self._latest_frame = None
         self.setWindowTitle("Vectra · Room Marker Map")
         self.resize(820, 520)
         layout = QVBoxLayout(self)
@@ -33,6 +41,27 @@ class RoomMarkerMapDialog(QDialog):
         self.name_edit = QLineEdit("Tracking Room")
         form.addRow("Room name", self.name_edit)
         layout.addLayout(form)
+        capture_row = QHBoxLayout()
+        self.marker_size = QDoubleSpinBox()
+        self.marker_size.setRange(0.02, 2.0)
+        self.marker_size.setDecimals(3)
+        self.marker_size.setSingleStep(0.01)
+        self.marker_size.setValue(0.20)
+        self.anchor_id = QSpinBox()
+        self.anchor_id.setRange(0, 49)
+        capture_row.addWidget(QLabel("Printed marker side"))
+        capture_row.addWidget(self.marker_size)
+        capture_row.addWidget(QLabel("Anchor ID"))
+        capture_row.addWidget(self.anchor_id)
+        self.capture_status = QLabel("No live reference frame yet")
+        capture_row.addWidget(self.capture_status, 1)
+        self.capture_button = QPushButton("Auto-map from Live Camera")
+        self.capture_button.setEnabled(preview_worker is not None)
+        self.capture_button.clicked.connect(self._capture_auto_map)
+        capture_row.addWidget(self.capture_button)
+        layout.addLayout(capture_row)
+        if self.preview_worker is not None:
+            self.preview_worker.frame_packet_ready.connect(self._on_frame_packet)
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
             ["ID", "Size (m)", "X (m)", "Y (m)", "Z (m)", "Roll°", "Pitch°", "Yaw°"]
@@ -71,6 +100,62 @@ class RoomMarkerMapDialog(QDialog):
         else:
             for marker_id in range(6):
                 self._append_row(marker_id)
+
+    def _on_frame_packet(self, packet):
+        self._latest_frame = getattr(packet, "frame", None)
+        if self._latest_frame is not None:
+            gray = cv2.cvtColor(self._latest_frame, cv2.COLOR_BGR2GRAY)
+            dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+            detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
+            _corners, ids, _rejected = detector.detectMarkers(gray)
+            found = [] if ids is None else sorted(int(value) for value in ids.reshape(-1))
+            self.capture_status.setText(
+                f"{self.camera_name}: visible marker IDs " + (", ".join(map(str, found)) or "none")
+            )
+
+    def _capture_auto_map(self):
+        if self._latest_frame is None:
+            QMessageBox.information(self, "Waiting for camera", "Start the camera preview and wait for a frame.")
+            return
+        frame = self._latest_frame
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
+        corners, ids, _rejected = detector.detectMarkers(gray)
+        if ids is None:
+            QMessageBox.warning(self, "No markers detected", "Show at least three uniquely numbered 4x4_50 markers in this camera view.")
+            return
+        width = frame.shape[1]
+        height = frame.shape[0]
+        focal = width / (2.0 * np.tan(np.deg2rad(70.0) / 2.0))
+        matrix = np.array([[focal, 0.0, width / 2.0], [0.0, focal, height / 2.0], [0.0, 0.0, 1.0]])
+        try:
+            room = build_room_map_from_reference_view(
+                ids.reshape(-1), corners, self.marker_size.value(), self.anchor_id.value(),
+                matrix, np.zeros(5), name=self.name_edit.text().strip() or "Auto-mapped room",
+            )
+            save_room_map(room, self.path)
+        except (ValueError, RuntimeError, OSError) as error:
+            QMessageBox.warning(self, "Could not build room map", str(error))
+            return
+        self.name_edit.setText(room.name)
+        self.table.setRowCount(0)
+        for marker in room.markers:
+            self._append_row(marker.marker_id, marker.size_m, *marker.position_m, *marker.rotation_deg)
+        QMessageBox.information(
+            self, "Room map created",
+            f"Mapped {len(room.markers)} markers from {self.camera_name}. "
+            "This first map uses an estimated 70-degree camera field of view; "
+            "camera localization and 3D accuracy will be approximate until lens intrinsics are calibrated.",
+        )
+
+    def closeEvent(self, event):
+        if self.preview_worker is not None:
+            try:
+                self.preview_worker.frame_packet_ready.disconnect(self._on_frame_packet)
+            except (RuntimeError, TypeError):
+                pass
+        super().closeEvent(event)
 
     def _append_row(self, marker_id=0, size=0.20, x=0.0, y=0.0, z=1.2,
                     roll=0.0, pitch=0.0, yaw=0.0):
