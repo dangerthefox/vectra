@@ -68,8 +68,13 @@ def test_demo_runtime_records_end_to_end(tmp_path):
 def test_recording_csv_export(tmp_path):
     recorder=MotionRecorder()
     path=recorder.start(tmp_path/"take.jsonl")
-    recorder.write({"hip":[0,1,2]},10.0)
+    recorder.write({"hip":[0,1,2]},10.0,{"hip":[30,10,20]})
     recorder.stop()
     csv_path=recorder.export_csv(tmp_path/"take.csv")
     assert csv_path.exists()
-    assert "hip_x" in csv_path.read_text(encoding="utf-8")
+    csv_text = csv_path.read_text(encoding="utf-8")
+    assert "hip_x" in csv_text
+    assert "hip_rotation_z" in csv_text
+    assert "30" in csv_text
+    frames = load_take(path)
+    assert frames[0]["rotations"]["hip"] == [30, 10, 20]
