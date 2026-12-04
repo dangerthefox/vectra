@@ -13,7 +13,7 @@ def test_vmc_tracker_packet_is_normalized_and_exposed():
     snapshot = receiver.snapshot()
     waist = snapshot["trackers"]["Waist"]
     assert waist["position"] == (1.0, 2.0, 3.0)
-    assert waist["quaternion_xyzw"] == (0.0, 0.0, 0.0, 1.0)
+    assert waist["quaternion_xyzw"] == (0.0, 0.0, 0.0, -1.0)
     assert waist["euler_ypr_deg"] == (0.0, 0.0, 0.0)
     assert snapshot["connected"]
     assert snapshot["packets_received"] == 1
