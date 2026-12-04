@@ -852,6 +852,9 @@ class MainWindow(QMainWindow):
             host, port = receiver.start()
         except OSError as error:
             self._slimevr_receiver = None
+            self.imu_calibrate_button.setEnabled(False)
+            self.imu_reset_button.setEnabled(False)
+            self.imu_fusion_checkbox.setEnabled(False)
             self.imu_status_label.setText("●  VMC LISTENER FAILED")
             self.imu_status_label.setStyleSheet("color: #f87171; font-weight: 700;")
             self.imu_transport_label.setText(
@@ -884,6 +887,10 @@ class MainWindow(QMainWindow):
         self.imu_status_label.setStyleSheet("color: #a1a1aa; font-weight: 700;")
         self.imu_transport_label.setText("Start the receiver, then enable VMC output in SlimeVR Server.")
         self.imu_rate_label.setText("—")
+        self.imu_calibrate_button.setEnabled(False)
+        self.imu_reset_button.setEnabled(False)
+        self.imu_fusion_checkbox.setChecked(False)
+        self.imu_fusion_checkbox.setEnabled(False)
         self.imu_yaw_label.setText("—")
         self.imu_pitch_label.setText("—")
         self.imu_roll_label.setText("—")
