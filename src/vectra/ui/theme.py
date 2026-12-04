@@ -11,12 +11,7 @@ QPushButton:hover { background-color: #303947; border-color: #566277; }
 QPushButton#Primary { background-color: #6d5dfc; border-color: #8175ff; color: white; font-weight: 700; }
 QPushButton#Primary:hover { background-color: #8175ff; }
 QPushButton#Danger { background-color: #51252b; border-color: #71323b; }
-QCheckBox { spacing: 8px; }
-QCheckBox::indicator { width: 17px; height: 17px; border: 1px solid #596477; border-radius: 4px; background-color: #11151b; }
-QCheckBox::indicator:hover { border-color: #a5a0ff; }
-QCheckBox::indicator:checked { background-color: #6d5dfc; border: 1px solid #a59cff; }
-QCheckBox::indicator:unchecked:disabled { background-color: #191e26; border-color: #343c49; }
-QCheckBox::indicator:checked:disabled { background-color: #49418f; border-color: #625aa5; }
+QCheckBox { spacing: 8px; color: #e5e7eb; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background-color: #11151b; border: 1px solid #303744; border-radius: 5px; padding: 6px; }
 QListWidget, QTreeWidget, QTableWidget { background-color: #13161c; border: 1px solid #292e38; border-radius: 6px; }
 QStatusBar { background-color: #15181e; color: #9ca5b4; border-top: 1px solid #292e38; }
