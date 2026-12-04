@@ -51,10 +51,10 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
+from vectra.imu import SlimeVRVMCReceiver
 from vectra.pose.registry import POSE_ENGINES, create_pose_estimator
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
-from vectra.imu import SlimeVRVMCReceiver
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
@@ -861,6 +861,7 @@ class MainWindow(QMainWindow):
             logger.exception("Could not start SlimeVR VMC receiver")
             return
         self._slimevr_receiver = receiver
+        self.imu_port_spin.setEnabled(False)
         self.imu_connect_button.setText("Stop Receiver")
         self.imu_status_label.setText("●  LISTENING · WAITING FOR SLIMEVR")
         self.imu_status_label.setStyleSheet("color: #e5a84b; font-weight: 700;")
@@ -875,6 +876,7 @@ class MainWindow(QMainWindow):
         self._slimevr_receiver = None
         if receiver is not None:
             receiver.close()
+        self.imu_port_spin.setEnabled(True)
         self.imu_connect_button.setText("Start Receiver")
         self.imu_status_label.setText("●  VMC LISTENER STOPPED")
         self.imu_status_label.setStyleSheet("color: #a1a1aa; font-weight: 700;")
