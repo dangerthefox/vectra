@@ -152,8 +152,16 @@ class PoseModelManagerDialog(QDialog):
             self._refresh_status()
         else:
             self.use_button.setEnabled(True)
-            complexity = self.engine_combo.currentData().removeprefix("mediapipe-").title()
-            self.use_button.setText(f"Use MediaPipe {complexity}")
+            engine = self.engine_combo.currentData()
+            labels = {
+                "mediapipe-lite": "Use MediaPipe Lite",
+                "mediapipe-full": "Use MediaPipe Full",
+                "mediapipe-heavy": "Use MediaPipe Heavy",
+                "rtmpose": "Use RTMPose",
+                "openpose": "Use OpenPose",
+                "rfdetr": "Use RF-DETR Keypoint",
+            }
+            self.use_button.setText(labels.get(engine, "Use selected engine"))
 
     def _refresh_status(self) -> None:
         self.use_button.setText("Use selected model")
