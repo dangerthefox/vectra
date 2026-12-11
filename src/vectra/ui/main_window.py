@@ -167,7 +167,8 @@ class MainWindow(QMainWindow):
         ) if profile is not None else 0
         profile_name = profile.name if profile is not None else "None loaded"
         model_name = (
-            "MediaPipe Pose" if self._selected_pose_engine == "mediapipe"
+            "MediaPipe " + self._selected_pose_engine.removeprefix("mediapipe-").title()
+            if self._selected_pose_engine.startswith("mediapipe-")
             else Path(self._selected_pose_model).name
         )
         model_state = "Loaded" if self._pose_model_loaded else "Not loaded"
@@ -983,7 +984,8 @@ class MainWindow(QMainWindow):
         self._pose_model_loaded = False
         self._refresh_inspector()
         if engine != "yolo":
-            self.statusBar().showMessage(f"Pose engine selected · {engine}")
+            label = engine.removeprefix("mediapipe-").title()
+            self.statusBar().showMessage(f"Pose engine selected · MediaPipe {label}")
 
     def _select_pose_model(self, path: str) -> None:
         self._selected_pose_model = path
@@ -996,8 +998,13 @@ class MainWindow(QMainWindow):
         the model manager. YOLO and MediaPipe both satisfy the same PoseModel
         protocol, so MultiCameraPoseEngine does not need to know which one it got.
         """
-        if self._selected_pose_engine == "mediapipe":
-            return MediaPipePoseEstimator()
+        if self._selected_pose_engine.startswith("mediapipe-"):
+            complexity = {
+                "mediapipe-lite": 0,
+                "mediapipe-full": 1,
+                "mediapipe-heavy": 2,
+            }[self._selected_pose_engine]
+            return MediaPipePoseEstimator(model_complexity=complexity)
         return PoseEstimator(model=self._selected_pose_model)
 
     def _remove_camera(self, source: int | str) -> None:
