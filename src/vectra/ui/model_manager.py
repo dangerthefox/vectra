@@ -74,7 +74,9 @@ class ModelDownloadWorker(QThread):
 
 ENGINES = {
     "YOLO11-Pose · multi-person, GPU-friendly": "yolo",
-    "MediaPipe Pose · single-person, lightweight/CPU": "mediapipe",
+    "MediaPipe Lite · fastest, single-person": "mediapipe-lite",
+    "MediaPipe Full · balanced, single-person": "mediapipe-full",
+    "MediaPipe Heavy · highest accuracy, single-person": "mediapipe-heavy",
 }
 
 
@@ -147,7 +149,8 @@ class PoseModelManagerDialog(QDialog):
             self._refresh_status()
         else:
             self.use_button.setEnabled(True)
-            self.use_button.setText("Use MediaPipe Pose")
+            complexity = self.engine_combo.currentData().removeprefix("mediapipe-").title()
+            self.use_button.setText(f"Use MediaPipe {complexity}")
 
     def _refresh_status(self) -> None:
         self.use_button.setText("Use selected model")
@@ -171,7 +174,7 @@ class PoseModelManagerDialog(QDialog):
                 self.model_selected.emit(self.selected_path)
                 self.accept()
         else:
-            self.engine_selected.emit("mediapipe")
+            self.engine_selected.emit(engine)
             self.accept()
 
     def _download(self) -> None:
