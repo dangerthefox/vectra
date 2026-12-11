@@ -325,7 +325,7 @@ class RFDETRKeypointEstimator:
 
 class OpenPoseEstimator:
     """OpenPose pyopenpose adapter mapping BODY_25 joints to COCO-17."""
-    BODY25_TO_COCO17 = (0, 15, 16, 17, 18, 2, 5, 3, 6, 4, 7, 9, 12, 10, 13, 11, 14)
+    BODY25_TO_COCO17 = (0, 16, 15, 18, 17, 5, 2, 6, 3, 7, 4, 12, 9, 13, 10, 14, 11)
 
     def __init__(self, model_folder="models/openpose"):
         self.model_folder, self._wrapper, self._datum_type = model_folder, None, None
