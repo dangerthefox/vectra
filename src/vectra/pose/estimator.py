@@ -39,7 +39,6 @@ def missing_rtmpose_dependencies() -> list[str]:
     return missing
 
 
-
 def coco17_from_blazepose(landmarks: np.ndarray) -> np.ndarray:
     """Reorder MediaPipe's 33 BlazePose landmarks into 17 COCO-ordered keypoints.
 
