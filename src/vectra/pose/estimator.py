@@ -245,3 +245,123 @@ class SyntheticPoseSource:
             cv2.circle(image,(int(x),int(y)),6,(90,220,255),-1,cv2.LINE_AA)
         cv2.putText(image,"VECTRA SYNTHETIC TRACKING SOURCE",(24,38),cv2.FONT_HERSHEY_SIMPLEX,.65,(190,195,210),1,cv2.LINE_AA)
         return image, PoseResult(np.column_stack((pts,np.full(17,.98))), .98, 1)
+
+
+class RTMPoseEstimator:
+    """RTMPose adapter backed by MMPoseInferencer's human model alias."""
+    def __init__(self, device="cpu", score_threshold=0.25):
+        self.device, self.score_threshold, self._inferencer = device, score_threshold, None
+
+    def load(self):
+        try:
+            from mmpose.apis import MMPoseInferencer
+        except ImportError as error:
+            raise RuntimeError("RTMPose requires the OpenMMLab MMPose stack. Install compatible MMPose, MMEngine and MMCV packages using the official MMPose installation guide.") from error
+        self._inferencer = MMPoseInferencer(pose2d="human", device=self.device)
+
+    def infer(self, frame):
+        if self._inferencer is None:
+            self.load()
+        result = next(self._inferencer(frame, return_vis=False))
+        predictions = result.get("predictions", [])
+        people = predictions[0] if predictions and isinstance(predictions[0], list) else predictions
+        output = []
+        for index, person in enumerate(people):
+            xy = np.asarray(person.get("keypoints", []), dtype=np.float64)
+            scores = np.asarray(person.get("keypoint_scores", []), dtype=np.float64).reshape(-1)
+            if xy.shape != (17, 2):
+                continue
+            if scores.shape != (17,):
+                scores = np.full(17, float(person.get("bbox_score", 1.0)))
+            scores = np.clip(scores, 0.0, 1.0)
+            confidence = float(np.mean(scores))
+            if confidence < self.score_threshold:
+                continue
+            bbox_data = person.get("bbox")
+            bbox = tuple(map(float, np.asarray(bbox_data).reshape(-1)[:4])) if bbox_data is not None else None
+            output.append(PoseResult(np.column_stack((xy, scores)), confidence, index, bbox))
+        return output
+
+    def close(self):
+        self._inferencer = None
+
+
+class RFDETRKeypointEstimator:
+    """Roboflow RF-DETR Keypoint COCO-17 preview adapter."""
+    def __init__(self, score_threshold=0.35):
+        self.score_threshold, self._model = score_threshold, None
+
+    def load(self):
+        try:
+            from rfdetr import RFDETRKeypointPreview
+        except ImportError as error:
+            raise RuntimeError("Install RF-DETR support with: python -m pip install -e '.[pose-rfdetr]'") from error
+        self._model = RFDETRKeypointPreview()
+
+    def infer(self, frame):
+        import cv2
+        if self._model is None:
+            self.load()
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if frame.ndim == 3 else cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
+        prediction = self._model.predict(rgb, threshold=self.score_threshold)
+        xy = np.asarray(prediction.xy, dtype=np.float64)
+        scores = np.asarray(prediction.keypoint_confidence, dtype=np.float64)
+        detection_scores = np.asarray(prediction.detection_confidence, dtype=np.float64).reshape(-1)
+        data = getattr(prediction, "data", {}) or {}
+        boxes = data.get("xyxy")
+        output = []
+        for index in range(len(xy)):
+            if xy[index].shape != (17, 2):
+                continue
+            joint_scores = np.clip(scores[index], 0.0, 1.0)
+            confidence = float(detection_scores[index]) if index < len(detection_scores) else float(np.mean(joint_scores))
+            bbox = tuple(map(float, np.asarray(boxes[index]).reshape(-1)[:4])) if boxes is not None else None
+            output.append(PoseResult(np.column_stack((xy[index], joint_scores)), confidence, index, bbox))
+        return output
+
+    def close(self):
+        self._model = None
+
+
+class OpenPoseEstimator:
+    """OpenPose pyopenpose adapter mapping BODY_25 joints to COCO-17."""
+    BODY25_TO_COCO17 = (0, 15, 16, 17, 18, 2, 5, 3, 6, 4, 7, 9, 12, 10, 13, 11, 14)
+
+    def __init__(self, model_folder="models/openpose"):
+        self.model_folder, self._wrapper, self._datum_type = model_folder, None, None
+
+    def load(self):
+        try:
+            import pyopenpose as op
+        except ImportError as error:
+            raise RuntimeError("OpenPose Python bindings (pyopenpose) were not found. Build OpenPose with BUILD_PYTHON enabled and configure its Python module path.") from error
+        self._wrapper = op.WrapperPython()
+        self._wrapper.configure({"model_folder": self.model_folder, "model_pose": "BODY_25"})
+        self._wrapper.start()
+        self._datum_type = op.Datum
+
+    def infer(self, frame):
+        if self._wrapper is None:
+            self.load()
+        datum = self._datum_type()
+        datum.cvInputData = frame
+        self._wrapper.emplaceAndPop([datum])
+        people = datum.poseKeypoints
+        if people is None:
+            return []
+        output = []
+        for index, body in enumerate(people):
+            body = np.asarray(body, dtype=np.float64)
+            if body.ndim != 2 or body.shape[0] < 25 or body.shape[1] < 3:
+                continue
+            points = body[list(self.BODY25_TO_COCO17), :3]
+            confidence = float(np.mean(points[:, 2]))
+            visible = points[:, 2] > 0
+            bbox = None
+            if np.any(visible):
+                bbox = (float(points[visible, 0].min()), float(points[visible, 1].min()), float(points[visible, 0].max()), float(points[visible, 1].max()))
+            output.append(PoseResult(points, confidence, index, bbox))
+        return output
+
+    def close(self):
+        self._wrapper = None
