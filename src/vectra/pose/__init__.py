@@ -2,7 +2,10 @@
 from vectra.pose.estimator import (
     CallablePoseEstimator,
     MediaPipePoseEstimator,
+    OpenPoseEstimator,
     PoseEstimator,
+    RFDETRKeypointEstimator,
+    RTMPoseEstimator,
     PoseResult,
     SyntheticPoseSource,
     coco17_from_blazepose,
@@ -11,7 +14,10 @@ from vectra.pose.estimator import (
 __all__ = [
     "CallablePoseEstimator",
     "MediaPipePoseEstimator",
+    "OpenPoseEstimator",
     "PoseEstimator",
+    "RFDETRKeypointEstimator",
+    "RTMPoseEstimator",
     "PoseResult",
     "SyntheticPoseSource",
     "coco17_from_blazepose",
