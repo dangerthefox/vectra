@@ -36,13 +36,13 @@ class PoseTrackingWorker(QThread):
             self._frame_counts[camera_id]=self._frame_counts.get(camera_id,0)+1
 
     def run(self) -> None:
-        self.status_changed.emit("Loading YOLO pose model…")
+        self.status_changed.emit("Loading pose model…")
         try:
             self.engine.estimator.load()
         except Exception as error:
             self.error_occurred.emit(str(error))
             return
-        self.status_changed.emit("YOLO pose model ready · waiting for camera frames")
+        self.status_changed.emit("Pose model ready · waiting for camera frames")
         processed={}
         last_report=0.0
         while self._running.is_set():
