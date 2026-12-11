@@ -46,7 +46,7 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
-from vectra.pose.estimator import PoseEstimator
+from vectra.pose.estimator import MediaPipePoseEstimator, PoseEstimator
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
@@ -113,6 +113,7 @@ class MainWindow(QMainWindow):
         self._last_live_trackers = {}
         default_model = config.models_dir / "yolo11n-pose.pt"
         self._selected_pose_model = str(default_model) if default_model.is_file() else "yolo11n-pose.pt"
+        self._selected_pose_engine = "yolo"
         self._playback_frames = []
         self._playback_index = 0
         self._playback_timer = QTimer(self)
@@ -165,7 +166,10 @@ class MainWindow(QMainWindow):
             for camera in profile.cameras.values()
         ) if profile is not None else 0
         profile_name = profile.name if profile is not None else "None loaded"
-        model_name = Path(self._selected_pose_model).name
+        model_name = (
+            "MediaPipe Pose" if self._selected_pose_engine == "mediapipe"
+            else Path(self._selected_pose_model).name
+        )
         model_state = "Loaded" if self._pose_model_loaded else "Not loaded"
         tracked = len(self._last_live_trackers)
         self.inspector_labels["session"].setText(
@@ -482,7 +486,7 @@ class MainWindow(QMainWindow):
             return
         try:
             profile=load_profile(selected)
-            engine=MultiCameraPoseEngine(profile, estimator=PoseEstimator(model=self._selected_pose_model))
+            engine=MultiCameraPoseEngine(profile, estimator=self._build_pose_estimator())
             self._active_calibration_profile = profile
         except (OSError,ValueError,KeyError,RuntimeError,TypeError) as error:
             QMessageBox.warning(
@@ -967,15 +971,34 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
     def _open_pose_model_manager(self) -> None:
-        dialog = PoseModelManagerDialog(config.models_dir, self._selected_pose_model, self)
+        dialog = PoseModelManagerDialog(
+            config.models_dir, self._selected_pose_model, self._selected_pose_engine, self
+        )
+        dialog.engine_selected.connect(self._select_pose_engine)
         dialog.model_selected.connect(self._select_pose_model)
         dialog.exec()
+
+    def _select_pose_engine(self, engine: str) -> None:
+        self._selected_pose_engine = engine
+        self._pose_model_loaded = False
+        self._refresh_inspector()
+        if engine != "yolo":
+            self.statusBar().showMessage(f"Pose engine selected · {engine}")
 
     def _select_pose_model(self, path: str) -> None:
         self._selected_pose_model = path
         self._pose_model_loaded = False
         self._refresh_inspector()
         self.statusBar().showMessage(f"Pose model selected · {Path(path).name}")
+
+    def _build_pose_estimator(self):
+        """Construct the pose estimator for the engine currently selected in
+        the model manager. YOLO and MediaPipe both satisfy the same PoseModel
+        protocol, so MultiCameraPoseEngine does not need to know which one it got.
+        """
+        if self._selected_pose_engine == "mediapipe":
+            return MediaPipePoseEstimator()
+        return PoseEstimator(model=self._selected_pose_model)
 
     def _remove_camera(self, source: int | str) -> None:
         """Remove a camera/clip from this workspace and persisted network list."""

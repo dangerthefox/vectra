@@ -15,7 +15,7 @@
 | --- | --- |
 | cameras | USB/IP/RTSP/DroidCam capture, timestamps, synchronization, reconnect |
 | calibration | ChArUco board generation, intrinsics, extrinsics, profile persistence |
-| pose | Per-frame inference, keypoint confidence, person identity |
+| pose | Per-frame inference (YOLO-Pose, MediaPipe Pose, or a user-supplied COCO-17 model via `CallablePoseEstimator`), keypoint confidence, person identity |
 | fusion | Projection matrices, epipolar checks, weighted DLT triangulation |
 | skeleton | COCO-to-FBT mapping, anatomical constraints, Unity coordinate conversion |
 | filters | One-Euro filtering, velocity rejection, occlusion hold, floor constraints |

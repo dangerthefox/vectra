@@ -1,5 +1,6 @@
 """Numerical and end-to-end tests for the Vectra tracking pipeline."""
 import json
+import pytest
 import numpy as np
 
 from vectra.filters.one_euro import OneEuroFilter, FilteredSkeleton
@@ -73,3 +74,50 @@ def test_recording_csv_export(tmp_path):
     csv_path=recorder.export_csv(tmp_path/"take.csv")
     assert csv_path.exists()
     assert "hip_x" in csv_path.read_text(encoding="utf-8")
+
+
+def test_coco17_from_blazepose_reorders_landmarks():
+    from vectra.pose.estimator import coco17_from_blazepose
+    landmarks = np.zeros((33, 3))
+    landmarks[:, 0] = np.arange(33)  # use x to identify each landmark by index
+    landmarks[7, 2] = 0.9  # left_ear
+    landmarks[24, 2] = 0.8  # right_hip
+    coco = coco17_from_blazepose(landmarks)
+    assert coco.shape == (17, 3)
+    assert coco[3, 0] == 7  # left_ear is COCO index 3
+    assert coco[3, 2] == 0.9
+    assert coco[12, 0] == 24  # right_hip is COCO index 12
+    assert coco[12, 2] == 0.8
+
+
+def test_coco17_from_blazepose_rejects_wrong_shape():
+    from vectra.pose.estimator import coco17_from_blazepose
+    with pytest.raises(ValueError):
+        coco17_from_blazepose(np.zeros((17, 3)))
+
+
+def test_callable_pose_estimator_accepts_xy_and_fills_confidence():
+    from vectra.pose.estimator import CallablePoseEstimator
+    keypoints_xy = np.zeros((17, 2))
+    estimator = CallablePoseEstimator(lambda frame: [(keypoints_xy, 0.75)])
+    results = estimator.infer(np.zeros((4, 4, 3)))
+    assert len(results) == 1
+    assert results[0].keypoints.shape == (17, 3)
+    assert np.allclose(results[0].keypoints[:, 2], 0.75)
+    assert results[0].confidence == 0.75
+
+
+def test_callable_pose_estimator_rejects_wrong_keypoint_count():
+    from vectra.pose.estimator import CallablePoseEstimator
+    estimator = CallablePoseEstimator(lambda frame: [(np.zeros((10, 3)), 0.5)])
+    with pytest.raises(ValueError):
+        estimator.infer(np.zeros((4, 4, 3)))
+
+
+def test_callable_pose_estimator_rejects_non_finite_keypoints():
+    from vectra.pose.estimator import CallablePoseEstimator
+    bad = np.zeros((17, 3))
+    bad[0, 0] = float("nan")
+    estimator = CallablePoseEstimator(lambda frame: [(bad, 0.5)])
+    with pytest.raises(ValueError):
+        estimator.infer(np.zeros((4, 4, 3)))

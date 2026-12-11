@@ -72,11 +72,23 @@ class ModelDownloadWorker(QThread):
             self.failed.emit(str(error))
 
 
-class PoseModelManagerDialog(QDialog):
-    """Choose, download, and inspect locally installed YOLO-Pose weights."""
-    model_selected = Signal(str)
+ENGINES = {
+    "YOLO11-Pose · multi-person, GPU-friendly": "yolo",
+    "MediaPipe Pose · single-person, lightweight/CPU": "mediapipe",
+}
 
-    def __init__(self, models_dir: Path, current_model: str | None = None, parent=None):
+
+class PoseModelManagerDialog(QDialog):
+    """Choose a pose detection engine, and download/inspect YOLO-Pose weights.
+
+    MediaPipe Pose has no weights to download here: it fetches its own model
+    the first time it runs, so the download controls only apply to YOLO.
+    """
+    model_selected = Signal(str)
+    engine_selected = Signal(str)
+
+    def __init__(self, models_dir: Path, current_model: str | None = None,
+                 current_engine: str = "yolo", parent=None):
         super().__init__(parent)
         self.setWindowTitle("Pose Tracker · Model Manager")
         self.setMinimumWidth(480)
@@ -84,7 +96,19 @@ class PoseModelManagerDialog(QDialog):
         self.worker: ModelDownloadWorker | None = None
         self.selected_path: str | None = None
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Choose a YOLO11-Pose model"))
+
+        layout.addWidget(QLabel("Pose detection engine"))
+        self.engine_combo = QComboBox()
+        for label, key in ENGINES.items():
+            self.engine_combo.addItem(label, key)
+        index = self.engine_combo.findData(current_engine)
+        if index >= 0:
+            self.engine_combo.setCurrentIndex(index)
+        self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
+        layout.addWidget(self.engine_combo)
+
+        self.yolo_label = QLabel("Choose a YOLO11-Pose model")
+        layout.addWidget(self.yolo_label)
         self.model_combo = QComboBox()
         for label, filename in POSE_MODELS.items():
             self.model_combo.addItem(label, filename)
@@ -106,16 +130,27 @@ class PoseModelManagerDialog(QDialog):
         layout.addWidget(buttons)
         if current_model:
             current_name = Path(current_model).name
-            index = self.model_combo.findData(current_name)
-            if index >= 0:
-                self.model_combo.setCurrentIndex(index)
+            model_index = self.model_combo.findData(current_name)
+            if model_index >= 0:
+                self.model_combo.setCurrentIndex(model_index)
         self.model_combo.currentIndexChanged.connect(self._refresh_status)
-        self._refresh_status()
+        self._on_engine_changed()
 
     def _destination(self) -> Path:
         return self.models_dir / self.model_combo.currentData()
 
+    def _on_engine_changed(self) -> None:
+        is_yolo = self.engine_combo.currentData() == "yolo"
+        for widget in (self.yolo_label, self.model_combo, self.status, self.progress, self.download_button):
+            widget.setVisible(is_yolo)
+        if is_yolo:
+            self._refresh_status()
+        else:
+            self.use_button.setEnabled(True)
+            self.use_button.setText("Use MediaPipe Pose")
+
     def _refresh_status(self) -> None:
+        self.use_button.setText("Use selected model")
         path = self._destination()
         if path.is_file() and path.stat().st_size > 1024 * 1024:
             self.status.setText(f"Installed · {path.name} · {path.stat().st_size / (1024**2):.1f} MB")
@@ -129,8 +164,14 @@ class PoseModelManagerDialog(QDialog):
         self.use_button.setEnabled(self.selected_path is not None)
 
     def _use_selected(self) -> None:
-        if self.selected_path and Path(self.selected_path).is_file():
-            self.model_selected.emit(self.selected_path)
+        engine = self.engine_combo.currentData()
+        if engine == "yolo":
+            if self.selected_path and Path(self.selected_path).is_file():
+                self.engine_selected.emit("yolo")
+                self.model_selected.emit(self.selected_path)
+                self.accept()
+        else:
+            self.engine_selected.emit("mediapipe")
             self.accept()
 
     def _download(self) -> None:
