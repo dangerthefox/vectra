@@ -7,12 +7,22 @@ import numpy as np
 
 
 class OneEuroFilter:
-    """Adaptive low-pass filter; raises cutoff with movement speed."""
+    """Adaptive low-pass filter; raises cutoff with movement speed.
+
+    The speed estimate is taken from the previous raw sample, as in Casiez et al.
+    (2012). Differentiating the smoothed value instead would add lag to the speed
+    estimate and slow the cutoff response during fast motion.
+
+    Samples whose timestamp does not advance (duplicate or out-of-order network
+    packets) are ignored: the current estimate is returned and state is kept.
+    Resetting on those would produce a visible jump on every reordered packet.
+    """
     def __init__(self, min_cutoff: float = 1.2, beta: float = 0.04, derivative_cutoff: float = 1.0) -> None:
         if min_cutoff <= 0 or derivative_cutoff <= 0 or beta < 0:
             raise ValueError("Cutoffs must be positive and beta cannot be negative.")
         self.min_cutoff, self.beta, self.derivative_cutoff = min_cutoff, beta, derivative_cutoff
         self._value: np.ndarray | None = None
+        self._raw: np.ndarray | None = None
         self._derivative: np.ndarray | None = None
         self._time: float | None = None
 
@@ -22,23 +32,29 @@ class OneEuroFilter:
         return 1.0 / (1.0 + tau / dt)
 
     def reset(self) -> None:
-        self._value = self._derivative = None
+        self._value = self._raw = self._derivative = None
         self._time = None
 
     def __call__(self, value, timestamp: float) -> np.ndarray:
         sample = np.asarray(value, dtype=float)
         if not np.all(np.isfinite(sample)):
             raise ValueError("Filter input must contain only finite values.")
-        if self._time is None or timestamp <= self._time:
-            self._value, self._derivative, self._time = sample.copy(), np.zeros_like(sample), timestamp
+        if self._time is None:
+            self._value = sample.copy()
+            self._raw = sample.copy()
+            self._derivative = np.zeros_like(sample)
+            self._time = timestamp
             return sample.copy()
-        dt = max(timestamp - self._time, 1e-6)
-        derivative = (sample - self._value) / dt
+        if timestamp <= self._time:
+            return self._value.copy()
+        dt = timestamp - self._time
+        derivative = (sample - self._raw) / dt
         da = self._alpha(self.derivative_cutoff, dt)
-        self._derivative += da * (derivative - self._derivative)
+        self._derivative = self._derivative + da * (derivative - self._derivative)
         cutoff = self.min_cutoff + self.beta * np.linalg.norm(self._derivative)
         a = self._alpha(cutoff, dt)
-        self._value += a * (sample - self._value)
+        self._value = self._value + a * (sample - self._value)
+        self._raw = sample.copy()
         self._time = timestamp
         return self._value.copy()
 
