@@ -61,3 +61,20 @@ The checks are image-wide and do not directly control Android/phone exposure,
 focus, gain, or frame rate. Extrinsics capture currently uses the most recent
 frame from each camera; it does not yet enforce a hardware-synchronized capture
 window. Camera quality history is not persisted between sessions.
+
+
+## Pose estimation backends
+
+The desktop Pose Model Manager offers YOLO11-Pose and three MediaPipe Pose
+Landmarker Tasks models (Lite, Full, and Heavy). MediaPipe 0.10.30 and newer
+removed the old `mp.solutions` API, so VECTRA uses the supported
+`mediapipe.tasks.vision.PoseLandmarker` API. The selected `.task` model is
+downloaded on first use and cached in the user's VECTRA cache directory.
+MediaPipe detects one person per camera; choose YOLO-Pose when multi-person
+detection is required.
+
+Install the optional backend with:
+
+```powershell
+python -m pip install -e ".[pose-mediapipe]"
+```
