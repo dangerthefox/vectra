@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
     QProgressBar, QVBoxLayout
 )
 
-from vectra.calibration.charuco import ArucoMarkerConfig, ArucoMarkerCalibrationSession
+from vectra.calibration.charuco import ArucoMarkerConfig
+from vectra.calibration.quality_session import QualityAwareArucoMarkerCalibrationSession
 from vectra.cameras.preview import CameraPreviewWorker
 
 
@@ -25,7 +26,7 @@ class CalibrationWizardDialog(QDialog):
         self.source=source
         self.camera_name=camera_name
         self.output_dir=Path(output_dir)
-        self.session=ArucoMarkerCalibrationSession(ArucoMarkerConfig())
+        self.session=QualityAwareArucoMarkerCalibrationSession(ArucoMarkerConfig())
         self._last_frame=None
         self._last_corner_count = 0
         self.setWindowTitle(f"Vectra · Calibrate {camera_name}")
@@ -45,6 +46,10 @@ class CalibrationWizardDialog(QDialog):
         self.detection_status=QLabel("Single-marker detection: waiting for frames")
         self.detection_status.setStyleSheet("color:#aab2c0;")
         layout.addWidget(self.detection_status)
+        self.quality_status=QLabel("Camera quality: waiting for frames")
+        self.quality_status.setWordWrap(True)
+        self.quality_status.setStyleSheet("color:#aab2c0;")
+        layout.addWidget(self.quality_status)
         self.progress=QProgressBar()
         self.progress.setRange(0,10)
         self.progress.setValue(0)
@@ -94,6 +99,16 @@ class CalibrationWizardDialog(QDialog):
                 self.session.detect_frame(frame)
             )
             marker_count = 0 if marker_ids is None else len(marker_ids)
+            quality = self.session.last_quality
+            if quality is not None:
+                color = "#7bd88f" if quality.status == "good" else "#e5bd65" if quality.status in ("fair", "poor") else "#ff6b6b"
+                details = " · ".join(quality.reasons)
+                self.quality_status.setText(
+                    f"Camera quality: {quality.status.upper()} · score {quality.score:.0%} · "
+                    f"{quality.width}×{quality.height} · brightness {quality.brightness:.0f} · "
+                    f"sharpness {quality.sharpness:.1f} · noise {quality.noise_estimate:.1f}\n{details}"
+                )
+                self.quality_status.setStyleSheet(f"color:{color};")
             if marker_ids is not None and marker_count:
                 cv2.aruco.drawDetectedMarkers(overlay, marker_corners, marker_ids)
             corner_count = marker_count
@@ -103,10 +118,9 @@ class CalibrationWizardDialog(QDialog):
                 f"Detected {corner_count} matching marker · "
                 f"{width} × {height}"
             )
-            if corner_count >= 1:
-                self.capture_button.setEnabled(True)
-            else:
-                self.capture_button.setEnabled(False)
+            self.capture_button.setEnabled(
+                corner_count >= 1 and quality is not None and quality.usable_for_calibration
+            )
             if overlay.ndim == 2:
                 overlay = cv2.cvtColor(overlay, cv2.COLOR_GRAY2RGB)
                 image = QImage(
@@ -166,6 +180,11 @@ class CalibrationWizardDialog(QDialog):
         if self._last_frame is None:
             self.status.setText("Waiting for a camera frame.")
             return
+        quality = self.session.last_quality
+        if quality is None or not quality.usable_for_calibration:
+            reasons = " ".join(quality.reasons) if quality is not None else "No quality reading yet."
+            self.status.setText(f"Frame rejected by quality checks. {reasons}")
+            return
         if self._last_corner_count < 1:
             self.status.setText(
                 "The configured marker ID is not visible. Show the marker clearly and try again."
@@ -178,8 +197,10 @@ class CalibrationWizardDialog(QDialog):
             return
         if count:
             self._refresh_sample_progress()
+            quality = self.session.last_quality
+            score = f" · quality {quality.score:.0%} ({quality.status})" if quality else ""
             self.status.setText(
-                f"Marker view captured. "
+                f"Marker view captured{score}. "
                 "Change the marker position or angle before the next capture."
             )
         else:
