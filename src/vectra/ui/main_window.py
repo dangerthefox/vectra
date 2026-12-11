@@ -46,7 +46,7 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
-from vectra.pose.estimator import MediaPipePoseEstimator, OpenPoseEstimator, PoseEstimator, RFDETRKeypointEstimator, RTMPoseEstimator
+from vectra.pose.estimator import MediaPipePoseEstimator, OpenPoseEstimator, PoseEstimator, RFDETRKeypointEstimator, RTMPoseEstimator, missing_rtmpose_dependencies
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
@@ -473,6 +473,20 @@ class MainWindow(QMainWindow):
             self._refresh_inspector()
             self._tracking_monitor_message("Tracking stopped by user.")
             return
+        if self._selected_pose_engine == "rtmpose":
+            missing = missing_rtmpose_dependencies()
+            if missing:
+                self._selected_pose_engine = "yolo"
+                self._pose_model_loaded = False
+                self._refresh_inspector()
+                QMessageBox.information(
+                    self,
+                    "RTMPose unavailable",
+                    "RTMPose cannot start because these packages are missing: "
+                    + ", ".join(missing)
+                    + ". VECTRA has switched to YOLO11. You can also choose MediaPipe Lite "
+                    "in Pose Model Manager. The ESP-IDF Python environment was left untouched.",
+                )
         if len(self._camera_cards) < 2:
             QMessageBox.information(
                 self,
@@ -973,6 +987,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Saved network camera · {profile.name}")
 
     def _open_pose_model_manager(self) -> None:
+        if self._selected_pose_engine == "rtmpose" and missing_rtmpose_dependencies():
+            self._select_pose_engine("yolo")
+            self.statusBar().showMessage(
+                "RTMPose unavailable · switched to YOLO11 because the OpenMMLab stack is missing"
+            )
         dialog = PoseModelManagerDialog(
             config.models_dir, self._selected_pose_model, self._selected_pose_engine, self
         )
