@@ -197,9 +197,9 @@ class MainWindow(QMainWindow):
         self._refresh_inspector()
 
     def _on_tracking_status(self, message: str) -> None:
-        if "YOLO pose model ready" in message:
+        if "Pose model ready" in message:
             self._pose_model_loaded = True
-        elif "Loading YOLO" in message:
+        elif "Loading pose model" in message:
             self._pose_model_loaded = False
         self._tracking_monitor_message(message)
         self._refresh_inspector()
