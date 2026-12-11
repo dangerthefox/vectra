@@ -103,7 +103,23 @@ class MediaPipePoseEstimator:
             raise RuntimeError(
                 "Install MediaPipe pose support with: python -m pip install -e '.[pose-mediapipe]'"
             ) from error
-        self._pose = mp.solutions.pose.Pose(
+        # MediaPipe releases differ in whether the legacy Solutions API is
+        # exposed as mp.solutions. Import the implementation directly as a
+        # compatibility fallback instead of failing with AttributeError.
+        pose_api = getattr(mp, "solutions", None)
+        if pose_api is not None:
+            pose_module = pose_api.pose
+        else:
+            try:
+                from mediapipe.python.solutions import pose as pose_module
+            except ImportError as error:
+                version = getattr(mp, "__version__", "unknown")
+                raise RuntimeError(
+                    "This MediaPipe installation does not include the legacy "
+                    "Solutions Pose API (version " + str(version) + "). "
+                    "Install a compatible MediaPipe release, or choose YOLO-Pose."
+                ) from error
+        self._pose = pose_module.Pose(
             static_image_mode=False,
             model_complexity=self.model_complexity,
             min_detection_confidence=self.min_detection_confidence,
