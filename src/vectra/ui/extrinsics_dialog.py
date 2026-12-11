@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
 from vectra.calibration.charuco import ArucoMarkerConfig, CameraIntrinsics
+from vectra.calibration.camera_quality import assess_frame_quality, prepare_marker_detection_image
 from vectra.calibration.extrinsics import BoardPose, relative_extrinsics
 from vectra.calibration.profile import CalibrationProfile, CameraCalibration, save_profile
 from vectra.cameras.preview import CameraPreviewWorker
@@ -29,7 +30,9 @@ class ExtrinsicsWizardDialog(QDialog):
         self.latest_frames={}
         self.workers=[]
         self.intrinsics={}
+        self.intrinsic_dimensions={}
         self.intrinsics_paths={}
+        self.frame_quality={}
         self.captures={}
         for camera_id,_source,name,_fingerprint in cameras:
             safe=re.sub(r"[^a-zA-Z0-9_-]+","_",name).strip("_") or "camera"
@@ -43,6 +46,7 @@ class ExtrinsicsWizardDialog(QDialog):
             path=Path(selected)
             profile=CameraIntrinsics.load_json(path)
             self.intrinsics_paths[camera_id]=path
+            self.intrinsic_dimensions[camera_id]=(profile.image_width,profile.image_height)
             self.intrinsics[camera_id]=(np.asarray(profile.camera_matrix,dtype=float),
                                         np.asarray(profile.distortion_coefficients,dtype=float))
         self.setWindowTitle("Vectra · Multi-Camera Extrinsics")
@@ -76,10 +80,24 @@ class ExtrinsicsWizardDialog(QDialog):
             worker.start()
 
     def _store_frame(self,camera_id,frame):
+        if frame is None or frame.size == 0:
+            return
         self.latest_frames[camera_id]=frame
+        quality=assess_frame_quality(frame)
+        self.frame_quality[camera_id]=quality
         ready=len(self.latest_frames)
-        self.status.setText(f"Latest frames from {ready}/{len(self.cameras)} cameras")
-        self.capture_button.setEnabled(ready==len(self.cameras))
+        details=[]
+        for key,_source,name,_fingerprint in self.cameras:
+            item=self.frame_quality.get(key)
+            if item is None:
+                details.append(f"{name}: waiting")
+            else:
+                details.append(f"{name}: {item.status} {item.score:.0%}")
+        self.status.setText("Camera quality · " + " | ".join(details))
+        self.capture_button.setEnabled(
+            ready==len(self.cameras)
+            and all(item.usable_for_calibration for item in self.frame_quality.values())
+        )
 
     def _update_status(self,name,state):
         self.status.setText(f"{name}: {state}")
@@ -110,7 +128,20 @@ class ExtrinsicsWizardDialog(QDialog):
         captures={}
         for camera_id,_source,name,_fingerprint in self.cameras:
             frame=self.latest_frames[camera_id]
-            gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+            quality=self.frame_quality.get(camera_id)
+            if quality is None or not quality.usable_for_calibration:
+                reasons=" ".join(quality.reasons) if quality is not None else "No quality reading."
+                self.status.setText(f"Capture blocked for {name}: {reasons}")
+                return
+            height,width=frame.shape[:2]
+            expected_width,expected_height=self.intrinsic_dimensions[camera_id]
+            if (width,height)!=(expected_width,expected_height):
+                self.status.setText(
+                    f"{name} frame is {width}×{height}, but its intrinsics were calibrated at "
+                    f"{expected_width}×{expected_height}. Use the same camera resolution."
+                )
+                return
+            gray=prepare_marker_detection_image(frame)
             marker_corners,marker_ids,_=self.detector.detectMarkers(gray)
             if marker_ids is None:
                 self.status.setText(f"Single ArUco marker not detected in {name}.")
