@@ -77,6 +77,9 @@ ENGINES = {
     "MediaPipe Lite · fastest, single-person": "mediapipe-lite",
     "MediaPipe Full · balanced, single-person": "mediapipe-full",
     "MediaPipe Heavy · highest accuracy, single-person": "mediapipe-heavy",
+    "RTMPose · efficient multi-person (MMPose)": "rtmpose",
+    "OpenPose · BODY_25 multi-person (external install)": "openpose",
+    "RF-DETR Keypoint · experimental preview": "rfdetr",
 }
 
 
