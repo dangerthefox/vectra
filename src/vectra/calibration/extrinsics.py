@@ -15,12 +15,19 @@ class BoardPose:
 
 def solve_board_pose(board, charuco_corners: np.ndarray, charuco_ids: np.ndarray,
                      camera_matrix: np.ndarray, distortion: np.ndarray) -> BoardPose:
-    """Estimate board-to-camera pose from one synchronized ChArUco observation."""
-    ids = np.asarray(charuco_ids, dtype=np.int32).reshape(-1)
-    image_points = np.asarray(charuco_corners, dtype=np.float32).reshape(-1, 2)
-    object_points = np.asarray(board.getChessboardCorners(), dtype=np.float32)[ids]
-    if len(ids) < 6 or len(ids) != len(image_points):
-        raise ValueError("At least six matching ChArUco corners are required.")
+    """Estimate board-to-camera pose from one synchronized GridBoard observation.
+
+    `board.getChessboardCorners()` only exists on `cv2.aruco.CharucoBoard`; the
+    board built by `CharucoBoardConfig.create_board()` is a `cv2.aruco.GridBoard`,
+    which has no such method. `matchImagePoints` is the GridBoard API for pairing
+    detected marker corners with their known object-space positions, and is the
+    same call `CharucoCalibrationSession.calibrate` already uses for intrinsics.
+    """
+    object_points, image_points = board.matchImagePoints(charuco_corners, charuco_ids)
+    if object_points is None or image_points is None or len(object_points) < 6:
+        raise ValueError("At least six matching ArUco marker corners are required.")
+    object_points = np.asarray(object_points, dtype=np.float32).reshape(-1, 3)
+    image_points = np.asarray(image_points, dtype=np.float32).reshape(-1, 2)
     ok, rvec, tvec = cv2.solvePnP(
         object_points, image_points, np.asarray(camera_matrix, dtype=float),
         np.asarray(distortion, dtype=float), flags=cv2.SOLVEPNP_ITERATIVE,
