@@ -77,66 +77,91 @@ class PoseEstimator:
 
 
 class MediaPipePoseEstimator:
-    """Google MediaPipe Pose (BlazePose) adapter.
+    """MediaPipe PoseLandmarker Tasks API adapter (Lite, Full, or Heavy).
 
-    Single-person only: MediaPipe's classic Pose solution tracks one subject
-    per stream. Run one estimator instance per camera when using this backend
-    with multiple cameras, the same way one YOLO estimator instance is shared
-    across cameras but MediaPipe's internal tracker state is not.
-
-    Lighter than YOLO-Pose and a good fit for machines without a GPU; it
-    trades off multi-person detection to get there.
+    The legacy mp.solutions API was removed from MediaPipe 0.10.30. This
+    implementation uses the supported Tasks API and downloads the selected
+    .task model into Vectra's user cache on first use.
     """
+
+    MODEL_VARIANTS = {
+        0: ("lite", "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"),
+        1: ("full", "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"),
+        2: ("heavy", "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task"),
+    }
+
     def __init__(self, model_complexity: int = 1, min_detection_confidence: float = 0.5,
-                 min_tracking_confidence: float = 0.5) -> None:
+                 min_tracking_confidence: float = 0.5, model_path: str | None = None) -> None:
         if model_complexity not in (0, 1, 2):
             raise ValueError("MediaPipe model_complexity must be 0 (lite), 1 (full), or 2 (heavy).")
         self.model_complexity = model_complexity
         self.min_detection_confidence = min_detection_confidence
         self.min_tracking_confidence = min_tracking_confidence
-        self._pose = None
+        self.model_path = model_path
+        self._landmarker = None
+
+    def _ensure_model(self):
+        from pathlib import Path
+        import urllib.request
+        from platformdirs import user_cache_dir
+
+        variant, url = self.MODEL_VARIANTS[self.model_complexity]
+        path = Path(self.model_path) if self.model_path else (
+            Path(user_cache_dir("Vectra")) / "mediapipe" / f"pose_landmarker_{variant}.task"
+        )
+        if path.is_file() and path.stat().st_size > 1_000_000:
+            return path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".part")
+        request = urllib.request.Request(url, headers={"User-Agent": "Vectra-Pose-Model"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response, temporary.open("wb") as stream:
+                while chunk := response.read(1024 * 1024):
+                    stream.write(chunk)
+            if temporary.stat().st_size < 1_000_000:
+                raise OSError("MediaPipe pose model download was incomplete.")
+            temporary.replace(path)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+        return path
 
     def load(self) -> None:
         try:
             import mediapipe as mp
+            from mediapipe.tasks import python
+            from mediapipe.tasks.python import vision
         except ImportError as error:
             raise RuntimeError(
-                "Install MediaPipe pose support with: python -m pip install -e '.[pose-mediapipe]'"
+                "Install MediaPipe Tasks with: python -m pip install -e '.[pose-mediapipe]'"
             ) from error
-        # MediaPipe releases differ in whether the legacy Solutions API is
-        # exposed as mp.solutions. Import the implementation directly as a
-        # compatibility fallback instead of failing with AttributeError.
-        pose_api = getattr(mp, "solutions", None)
-        if pose_api is not None:
-            pose_module = pose_api.pose
-        else:
-            try:
-                from mediapipe.python.solutions import pose as pose_module
-            except ImportError as error:
-                version = getattr(mp, "__version__", "unknown")
-                raise RuntimeError(
-                    "This MediaPipe installation does not include the legacy "
-                    "Solutions Pose API (version " + str(version) + "). "
-                    "Install a compatible MediaPipe release, or choose YOLO-Pose."
-                ) from error
-        self._pose = pose_module.Pose(
-            static_image_mode=False,
-            model_complexity=self.model_complexity,
-            min_detection_confidence=self.min_detection_confidence,
+
+        model_path = self._ensure_model()
+        options = vision.PoseLandmarkerOptions(
+            base_options=python.BaseOptions(model_asset_path=str(model_path)),
+            running_mode=vision.RunningMode.IMAGE,
+            num_poses=1,
+            min_pose_detection_confidence=self.min_detection_confidence,
+            min_pose_presence_confidence=self.min_detection_confidence,
             min_tracking_confidence=self.min_tracking_confidence,
         )
+        self._landmarker = vision.PoseLandmarker.create_from_options(options)
+        self._mp = mp
 
     def infer(self, frame: np.ndarray) -> list[PoseResult]:
         import cv2
-        if self._pose is None:
+        if self._landmarker is None:
             self.load()
         height, width = frame.shape[:2]
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if frame.ndim == 3 else cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
-        result = self._pose.process(rgb)
+        mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
+        result = self._landmarker.detect(mp_image)
         if not result.pose_landmarks:
             return []
         landmarks = np.array(
-            [[point.x * width, point.y * height, point.visibility] for point in result.pose_landmarks.landmark],
+            [[point.x * width, point.y * height,
+              float(point.visibility if point.visibility is not None else point.presence or 0.0)]
+             for point in result.pose_landmarks[0]],
             dtype=np.float64,
         )
         keypoints = coco17_from_blazepose(landmarks)
@@ -146,9 +171,9 @@ class MediaPipePoseEstimator:
         return [PoseResult(keypoints, confidence, 0, bbox)]
 
     def close(self) -> None:
-        if self._pose is not None:
-            self._pose.close()
-            self._pose = None
+        if self._landmarker is not None:
+            self._landmarker.close()
+            self._landmarker = None
 
 
 class CallablePoseEstimator:
