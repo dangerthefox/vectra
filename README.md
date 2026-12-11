@@ -45,7 +45,7 @@ Install optional YOLO pose inference for live multi-camera tracking:
 - Versioned JSON persistence for per-camera intrinsic calibration profiles
 - Orbitable OpenGL 3D skeleton viewport with floor grid and axes
 - Multi-camera shared-marker extrinsics wizard and calibrated projection profile generation
-- Calibrated multi-camera YOLO-Pose reconstruction, confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
+- Calibrated multi-camera reconstruction with YOLO11, MediaPipe Tasks, RTMPose, OpenPose BODY_25 and experimental RF-DETR Keypoint backends; confidence-weighted DLT triangulation, COCO-to-FBT mapping, and One-Euro filtering
 - Background YOLO11-Pose model manager with Nano/Small/Medium/Large/XLarge downloads, progress reporting, local model selection, and cancellation
 - VRChat OSC tracker output, optional local HTTP skeleton relay for game clients, IMU UDP input, and JSONL/CSV/BVH take recording/playback
 - Inspector panels for session, calibration, tracking, and OSC
@@ -97,3 +97,8 @@ The Vectra logo is stored at `src/vectra/assets/branding/vectra-logo.webp` and i
 ## Game relay
 
 Enable **Roblox / HTTP JSON relay** in the inspector to publish the latest tracker positions at `http://127.0.0.1:8765/skeleton`. The relay binds to loopback by default and is intended for local testing; it has no authentication, so do not expose it directly to the public internet. See [the Roblox HttpService example](docs/roblox_http_client.server.luau) for a simple rig-part consumer. For multi-machine access, use a secured network tunnel or authenticated HTTPS reverse proxy.
+
+
+## Additional pose backends
+
+Pose Model Manager includes RTMPose, OpenPose BODY_25 and experimental RF-DETR Keypoint alongside YOLO11 and MediaPipe. See [additional pose backend setup](docs/additional-pose-backends.md) for the optional runtime requirements. DLT triangulation and PnP camera-pose solving are geometric reconstruction/calibration stages, not 2D neural pose detectors; VECTRA uses DLT in its calibrated multi-camera reconstruction pipeline.
