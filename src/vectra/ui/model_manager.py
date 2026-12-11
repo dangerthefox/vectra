@@ -5,6 +5,8 @@ import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
+
+from vectra.pose.estimator import missing_rtmpose_dependencies
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -104,11 +106,20 @@ class PoseModelManagerDialog(QDialog):
 
         layout.addWidget(QLabel("Pose detection engine"))
         self.engine_combo = QComboBox()
+        missing_rtmpose = missing_rtmpose_dependencies()
         for label, key in ENGINES.items():
+            if key == "rtmpose" and missing_rtmpose:
+                label = "RTMPose · Unavailable (OpenMMLab stack missing)"
             self.engine_combo.addItem(label, key)
+            if key == "rtmpose" and missing_rtmpose:
+                item = self.engine_combo.model().item(self.engine_combo.count() - 1)
+                item.setEnabled(False)
+                item.setToolTip("Missing: " + ", ".join(missing_rtmpose))
         index = self.engine_combo.findData(current_engine)
-        if index >= 0:
+        if index >= 0 and self.engine_combo.model().item(index).isEnabled():
             self.engine_combo.setCurrentIndex(index)
+        else:
+            self.engine_combo.setCurrentIndex(self.engine_combo.findData("yolo"))
         self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
         layout.addWidget(self.engine_combo)
 
