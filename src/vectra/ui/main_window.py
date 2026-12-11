@@ -985,8 +985,12 @@ class MainWindow(QMainWindow):
         self._pose_model_loaded = False
         self._refresh_inspector()
         if engine != "yolo":
-            label = engine.removeprefix("mediapipe-").title()
-            self.statusBar().showMessage(f"Pose engine selected · MediaPipe {label}")
+            labels = {"rtmpose": "RTMPose", "openpose": "OpenPose", "rfdetr": "RF-DETR Keypoint"}
+            label = (
+                "MediaPipe " + engine.removeprefix("mediapipe-").title()
+                if engine.startswith("mediapipe-") else labels.get(engine, engine)
+            )
+            self.statusBar().showMessage(f"Pose engine selected · {label}")
 
     def _select_pose_model(self, path: str) -> None:
         self._selected_pose_model = path
