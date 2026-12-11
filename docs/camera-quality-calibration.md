@@ -40,9 +40,24 @@ The original `ArucoMarkerCalibrationSession` and
 `CharucoCalibrationSession` remain available unchanged for existing callers.
 Use `QualityAwareCharucoCalibrationSession` for GridBoard calibration.
 
+## Desktop calibration wizard
+
+The per-camera ArUco wizard now uses the quality-aware session. It displays a
+live quality score, resolution, brightness, sharpness, estimated noise, and
+plain-language reasons. Capture is disabled for frames that fail the minimum
+quality gate. Dim and low-contrast frames are enhanced for marker detection;
+low-resolution and moderately soft/noisy frames are warnings rather than
+automatic failures.
+
+The multi-camera extrinsics wizard reports quality for each camera and blocks
+a shared-pose capture if any camera frame fails the quality gate. It also checks
+that each camera is running at the same resolution used for its saved intrinsics.
+This prevents a resolution mismatch from silently producing invalid camera
+geometry.
+
 ## Current limitations
 
-The first pass uses conservative image-wide thresholds. It does not yet tune
-phone exposure/focus controls, compare synchronized cameras, persist camera
-quality history, or automatically choose a better camera when one feed drops
-below quality. Those are follow-up integration tasks for the camera workspace.
+The checks are image-wide and do not directly control Android/phone exposure,
+focus, gain, or frame rate. Extrinsics capture currently uses the most recent
+frame from each camera; it does not yet enforce a hardware-synchronized capture
+window. Camera quality history is not persisted between sessions.
