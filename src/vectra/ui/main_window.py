@@ -46,7 +46,7 @@ from vectra.cameras.sync import MultiCameraSynchronizer
 from vectra.config import config
 from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
-from vectra.pose.estimator import MediaPipePoseEstimator, PoseEstimator
+from vectra.pose.estimator import MediaPipePoseEstimator, OpenPoseEstimator, PoseEstimator, RFDETRKeypointEstimator, RTMPoseEstimator
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
@@ -166,10 +166,11 @@ class MainWindow(QMainWindow):
             for camera in profile.cameras.values()
         ) if profile is not None else 0
         profile_name = profile.name if profile is not None else "None loaded"
+        engine_labels = {"rtmpose": "RTMPose", "openpose": "OpenPose", "rfdetr": "RF-DETR Keypoint"}
         model_name = (
             "MediaPipe " + self._selected_pose_engine.removeprefix("mediapipe-").title()
             if self._selected_pose_engine.startswith("mediapipe-")
-            else Path(self._selected_pose_model).name
+            else engine_labels.get(self._selected_pose_engine, Path(self._selected_pose_model).name)
         )
         model_state = "Loaded" if self._pose_model_loaded else "Not loaded"
         tracked = len(self._last_live_trackers)
@@ -1005,6 +1006,12 @@ class MainWindow(QMainWindow):
                 "mediapipe-heavy": 2,
             }[self._selected_pose_engine]
             return MediaPipePoseEstimator(model_complexity=complexity)
+        if self._selected_pose_engine == "rtmpose":
+            return RTMPoseEstimator(device="cpu")
+        if self._selected_pose_engine == "openpose":
+            return OpenPoseEstimator(model_folder=str(config.models_dir / "openpose"))
+        if self._selected_pose_engine == "rfdetr":
+            return RFDETRKeypointEstimator()
         return PoseEstimator(model=self._selected_pose_model)
 
     def _remove_camera(self, source: int | str) -> None:
