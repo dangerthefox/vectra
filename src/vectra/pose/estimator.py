@@ -21,6 +21,24 @@ from vectra.skeleton.solver import COCO_KEYPOINTS
 _BLAZEPOSE_TO_COCO17 = (0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28)
 assert len(_BLAZEPOSE_TO_COCO17) == len(COCO_KEYPOINTS) == 17
 
+RTMPOSE_MODULES = (("MMPose", "mmpose"), ("MMEngine", "mmengine"), ("MMCV", "mmcv"))
+
+
+def missing_rtmpose_dependencies() -> list[str]:
+    """Return the OpenMMLab modules absent from the active Python environment."""
+    import importlib.util
+
+    missing = []
+    for label, module_name in RTMPOSE_MODULES:
+        try:
+            available = importlib.util.find_spec(module_name) is not None
+        except (ImportError, ValueError):
+            available = False
+        if not available:
+            missing.append(label)
+    return missing
+
+
 
 def coco17_from_blazepose(landmarks: np.ndarray) -> np.ndarray:
     """Reorder MediaPipe's 33 BlazePose landmarks into 17 COCO-ordered keypoints.
@@ -253,10 +271,21 @@ class RTMPoseEstimator:
         self.device, self.score_threshold, self._inferencer = device, score_threshold, None
 
     def load(self):
+        missing = missing_rtmpose_dependencies()
+        if missing:
+            names = ", ".join(missing)
+            raise RuntimeError(
+                f"RTMPose is unavailable in this Python environment: missing {names}. "
+                "Install a compatible OpenMMLab MMPose, MMEngine and MMCV stack, "
+                "or choose YOLO11 / MediaPipe in Pose Model Manager."
+            )
         try:
             from mmpose.apis import MMPoseInferencer
         except ImportError as error:
-            raise RuntimeError("RTMPose requires the OpenMMLab MMPose stack. Install compatible MMPose, MMEngine and MMCV packages using the official MMPose installation guide.") from error
+            raise RuntimeError(
+                "The OpenMMLab packages are present but MMPose could not import them. "
+                "Check the PyTorch/MMCV compatibility matrix in the official MMPose guide."
+            ) from error
         self._inferencer = MMPoseInferencer(pose2d="human", device=self.device)
 
     def infer(self, frame):
