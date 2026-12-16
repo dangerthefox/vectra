@@ -54,14 +54,16 @@ class SlimeVRVMCStreamer:
         # as named bones; missing anatomical joints are intentionally omitted.
         bone_map = {
             "chest": ("Chest", "hip"), "head": ("Head", "chest"),
-            "left_elbow": ("LeftLowerArm", "chest"),
-            "right_elbow": ("RightLowerArm", "chest"),
-            "left_knee": ("LeftLowerLeg", "hip"),
-            "right_knee": ("RightLowerLeg", "hip"),
-            "left_foot": ("LeftFoot", "left_knee"),
-            "right_foot": ("RightFoot", "right_knee"),
+            "left_shoulder": ("LeftUpperArm", "chest"),
+            "right_shoulder": ("RightUpperArm", "chest"),
+            "left_elbow": ("LeftLowerArm", "left_shoulder"),
+            "right_elbow": ("RightLowerArm", "right_shoulder"),
             "left_hand": ("LeftHand", "left_elbow"),
             "right_hand": ("RightHand", "right_elbow"),
+            "left_knee": ("LeftUpperLeg", "hip"),
+            "right_knee": ("RightUpperLeg", "hip"),
+            "left_foot": ("LeftLowerLeg", "left_knee"),
+            "right_foot": ("RightLowerLeg", "right_knee"),
         }
         for joint, (bone, parent) in bone_map.items():
             position = joints.get(joint)
