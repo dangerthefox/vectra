@@ -1,20 +1,17 @@
-"""Background YOLO multi-camera pose inference worker."""
+"""Background pose inference worker for single- or multi-camera engines."""
 from __future__ import annotations
 import threading
 import time
 
 from PySide6.QtCore import QThread, Signal
 
-from vectra.pose.multicam import MultiCameraPoseEngine
-
-
 class PoseTrackingWorker(QThread):
-    """Consume the newest frame from each calibrated camera and emit fused skeletons."""
+    """Consume the newest camera frames and emit the engine's reconstructed skeleton."""
     pose_ready=Signal(object)
     error_occurred=Signal(str)
     status_changed=Signal(str)
 
-    def __init__(self,engine: MultiCameraPoseEngine,parent=None,interval_ms: int = 33):
+    def __init__(self,engine,parent=None,interval_ms: int = 33):
         super().__init__(parent)
         self.engine=engine
         self.minimum_cameras = int(getattr(engine, "minimum_cameras", 2))
@@ -83,7 +80,7 @@ class PoseTrackingWorker(QThread):
                     result["timestamp"]=time.monotonic()
                     self.pose_ready.emit(result)
                     self.status_changed.emit(
-                        f"Fused {len(result['joints_3d'])} joints from {len(result['selected_people'])} cameras"
+                        f"Processed {len(result['joints_3d'])} joints from {len(result['selected_people'])} camera(s)"
                     )
                     processed=versions
                 except Exception as error:
