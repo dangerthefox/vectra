@@ -99,3 +99,11 @@ The Vectra logo is stored at `src/vectra/assets/branding/vectra-logo.webp` and i
 ## Game relay
 
 Enable **Roblox / HTTP JSON relay** in the inspector to publish the latest tracker positions at `http://127.0.0.1:8765/skeleton`. The relay binds to loopback by default and is intended for local testing; it has no authentication, so do not expose it directly to the public internet. See [the Roblox HttpService example](docs/roblox_http_client.server.luau) for a simple rig-part consumer. For multi-machine access, use a secured network tunnel or authenticated HTTPS reverse proxy.
+
+## Experimental Joy-Con IMU input
+
+An initial optional HID reader is available on the `feature/joycon-imu` branch. On Windows, pair each Joy-Con in **Settings → Bluetooth & devices → Add device → Bluetooth**, then install the optional HID dependency with:
+
+    python -m pip install -e ".[joycon]"
+
+The provider discovers Nintendo Joy-Con L/R HID devices and the Inspector now includes a **Joy-Con IMU Setup** dialog for scanning, connecting, and monitoring raw accelerometer/gyroscope samples. This is an input foundation only: samples are currently raw controller-native counts, not calibrated degrees/second, world-space positions, or ready-to-use SlimeVR trackers. Factory calibration, stationary bias calibration, orientation fusion, body-part assignment, and validation against physical controllers are still required before enabling live tracker output. The existing SlimeVR VMC output remains separate and unchanged.

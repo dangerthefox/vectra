@@ -104,7 +104,20 @@ class MediaPipePoseEstimator:
             raise RuntimeError(
                 "Install MediaPipe pose support with: python -m pip install -e '.[pose-mediapipe]'"
             ) from error
-        self._pose = mp.solutions.pose.Pose(
+        # This adapter uses the legacy Solutions API. Newer MediaPipe
+        # releases may install successfully while omitting mp.solutions.
+        solutions = getattr(mp, "solutions", None)
+        pose_module = getattr(solutions, "pose", None) if solutions is not None else None
+        pose_factory = getattr(pose_module, "Pose", None) if pose_module is not None else None
+        if pose_factory is None:
+            raise RuntimeError(
+                "This VECTRA backend requires MediaPipe's legacy Solutions API "
+                "(mp.solutions.pose), which is missing from the installed package. "
+                "Install a compatible version with: "
+                "python -m pip install --force-reinstall mediapipe==0.10.21 numpy<2 "
+                "then restart VECTRA."
+            )
+        self._pose = pose_factory(
             static_image_mode=False,
             model_complexity=self.model_complexity,
             min_detection_confidence=self.min_detection_confidence,

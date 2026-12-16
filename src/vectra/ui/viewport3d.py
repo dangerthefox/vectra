@@ -8,11 +8,15 @@ from pyqtgraph.opengl import GLGridItem, GLLinePlotItem, GLScatterPlotItem, GLVi
 
 class GLSkeletonViewport(GLViewWidget):
     """Orbitable 3D skeleton viewer with a floor grid and XYZ axes."""
-    BONES = (("hip","chest"),("chest","head"),("chest","left_elbow"),
-             ("left_elbow","left_hand"),("chest","right_elbow"),
-             ("right_elbow","right_hand"),("hip","left_knee"),
-             ("left_knee","left_foot"),("hip","right_knee"),
-             ("right_knee","right_foot"))
+    BONES = (
+        ("hip", "chest"), ("chest", "head"),
+        ("chest", "left_shoulder"), ("left_shoulder", "left_elbow"),
+        ("left_elbow", "left_hand"),
+        ("chest", "right_shoulder"), ("right_shoulder", "right_elbow"),
+        ("right_elbow", "right_hand"),
+        ("hip", "left_knee"), ("left_knee", "left_foot"),
+        ("hip", "right_knee"), ("right_knee", "right_foot"),
+    )
 
     def __init__(self,parent=None):
         super().__init__(parent)
@@ -57,14 +61,14 @@ class GLSkeletonViewport(GLViewWidget):
             low = points.min(axis=0)
             high = points.max(axis=0)
             center = (low + high) / 2.0
+            # The center is the point the camera looks at. Do not also set
+            # the camera position to that same point: that collapses the
+            # view direction to a zero-length vector and can distort the scene.
             self.opts["center"] = QVector3D(
                 float(center[0]), float(center[1]), float(center[2])
             )
             span = float(np.max(high - low))
-            self.setCameraPosition(
-                pos=QVector3D(float(center[0]), float(center[1]), float(center[2])),
-                distance=max(2.0, span * 3.2),
-            )
+            self.setCameraPosition(distance=max(2.0, span * 3.2))
             self._has_framed_skeleton = True
 
 
