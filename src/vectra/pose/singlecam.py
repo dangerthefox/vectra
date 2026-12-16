@@ -84,6 +84,8 @@ class SingleCameraPoseEngine:
         fbt = map_coco_to_fbt(joints_3d)
         return {
             "joints_3d": joints_3d,
+            "keypoints_2d": {camera_id: points[:, :3].tolist()},
+            "frame_sizes": {camera_id: [int(width), int(height)]},
             "fbt": fbt,
             "rotations": estimate_tracker_rotations(fbt),
             "confidence": {name: float(points[i, 2]) for i, name in enumerate(COCO_KEYPOINTS) if name in joints_3d},
@@ -105,7 +107,8 @@ class SingleCameraPoseEngine:
     @staticmethod
     def _empty_result(camera_id: str) -> dict:
         return {
-            "joints_3d": {}, "fbt": {}, "rotations": {}, "confidence": {},
+            "joints_3d": {}, "keypoints_2d": {}, "frame_sizes": {},
+            "fbt": {}, "rotations": {}, "confidence": {},
             "reprojection_error_px": {}, "selected_people": {},
             "camera_diagnostics": {camera_id: {"person_id": None}},
             "joint_diagnostics": {}, "rejection_counts": {},
