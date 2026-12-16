@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
         self._tracking_monitor_status: QLabel | None = None
         self._tracking_monitor_details: QTextEdit | None = None
         self._live_pose_sources: list[int | str] = []
+        self._live_camera_ids: dict[int | str, str] = {}
         self._active_calibration_profile = None
         self._tracking_state = "Idle"
         self._pose_model_loaded = False
@@ -549,6 +550,7 @@ class MainWindow(QMainWindow):
         worker.finished.connect(self._live_pose_finished)
         self._pose_worker = worker
         self._live_pose_sources = [source]
+        self._live_camera_ids = {source: f"single:{selected}"}
         self._tracking_state = "Starting · single camera"
         self._pose_model_loaded = False
         self._filter_active = False
@@ -646,6 +648,7 @@ class MainWindow(QMainWindow):
                 Qt.ConnectionType.DirectConnection,
             )
             sources.append(source)
+        self._live_camera_ids = dict(zip(sources, engine.projections.keys()))
         self._show_tracking_monitor()
         self._tracking_monitor_message(
             "Calibration loaded. Starting YOLO and waiting for frames from: "
@@ -745,6 +748,15 @@ class MainWindow(QMainWindow):
         self._filter_active = bool(filtered)
         self._refresh_inspector()
         self.viewport_widget.set_skeleton(filtered)
+        keypoints_by_camera = result.get("keypoints_2d", {})
+        frame_sizes = result.get("frame_sizes", {})
+        for source, popout in tuple(self._camera_popouts.items()):
+            popout.set_skeleton(filtered)
+            camera_id = self._live_camera_ids.get(source)
+            if camera_id and camera_id in keypoints_by_camera:
+                popout.set_pose_overlay(
+                    keypoints_by_camera[camera_id], frame_sizes.get(camera_id)
+                )
         self.viewport_status.setText(
             f"Live skeleton · {len(filtered)} visible trackers · "
             f"{len(reconstructed)} reconstructed COCO joints"
@@ -1367,11 +1379,19 @@ class MainWindow(QMainWindow):
             self._camera_popouts[source].set_frame(image)
 
     def _popout_camera(self, source: int | str, title: str) -> None:
+        if source not in self._preview_workers:
+            self._toggle_preview(source)
         window = self._camera_popouts.get(source)
         if window is None:
             window = CameraPopoutWindow(title, self)
             self._camera_popouts[source] = window
             window.finished.connect(lambda _result, key=source: self._camera_popouts.pop(key, None))
+        if self._last_live_trackers:
+            window.set_skeleton(self._last_live_trackers)
+        camera_id = self._live_camera_ids.get(source)
+        if camera_id:
+            # Overlay is refreshed on every incoming inference result.
+            pass
         window.show()
         window.raise_()
         window.activateWindow()

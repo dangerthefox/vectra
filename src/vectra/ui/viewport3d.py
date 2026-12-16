@@ -47,6 +47,35 @@ class GLSkeletonViewport(GLViewWidget):
         self._labels=dict(joints)
         positions={name:np.asarray([point[0],point[2],point[1]],dtype=float)
                    for name,point in joints.items() if len(point)==3}
+
+        # MediaPipe world landmarks are body-relative and their orientation is
+        # not guaranteed to match the viewport's floor plane. Align the
+        # hip-to-head direction with the viewport's +Z axis for display only.
+        # The source joint data is never modified, so OSC/VMC tracker output
+        # keeps its original calibrated coordinates.
+        upper = positions.get("head", positions.get("chest"))
+        lower = positions.get("hip")
+        if upper is not None and lower is not None:
+            up = upper - lower
+            length = float(np.linalg.norm(up))
+            if np.isfinite(length) and length > 1e-6:
+                up /= length
+                target = np.array([0.0, 0.0, 1.0])
+                cross = np.cross(up, target)
+                sine = float(np.linalg.norm(cross))
+                cosine = float(np.clip(np.dot(up, target), -1.0, 1.0))
+                if sine > 1e-8:
+                    axis = cross / sine
+                    skew = np.array([[0.0, -axis[2], axis[1]],
+                                     [axis[2], 0.0, -axis[0]],
+                                     [-axis[1], axis[0], 0.0]])
+                    rotation = np.eye(3) + skew * sine + (skew @ skew) * (1.0 - cosine)
+                    positions = {name: rotation @ point for name, point in positions.items()}
+                elif cosine < 0.0:
+                    # Exact 180-degree case: flip around the horizontal X axis.
+                    rotation = np.diag([1.0, -1.0, -1.0])
+                    positions = {name: rotation @ point for name, point in positions.items()}
+
         line_points=[]
         for a,b in self.BONES:
             if a in positions and b in positions:
