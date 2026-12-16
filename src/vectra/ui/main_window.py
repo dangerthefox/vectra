@@ -10,6 +10,7 @@ from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -48,6 +49,8 @@ from vectra.runtime import DemoTrackingRuntime
 from vectra.calibration.profile import load_profile
 from vectra.pose.estimator import MediaPipePoseEstimator, PoseEstimator
 from vectra.pose.multicam import MultiCameraPoseEngine
+from vectra.pose.singlecam import SingleCameraPoseEngine
+from vectra.osc.slimevr import SlimeVRVMCStreamer
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
@@ -99,6 +102,7 @@ class MainWindow(QMainWindow):
         self._network_by_url: dict[str, NetworkCameraProfile] = {}
         self._camera_empty: QLabel | None = None
         self.runtime = DemoTrackingRuntime()
+        self.slimevr = SlimeVRVMCStreamer()
         self._record_path = None
         self._pose_worker: PoseTrackingWorker | None = None
         self._tracking_monitor: QDialog | None = None
@@ -187,17 +191,22 @@ class MainWindow(QMainWindow):
         )
         osc_state = "Enabled" if self.osc_enabled.isChecked() else "Disabled"
         self.inspector_labels["osc"].setText(
-            f"Target: {self.osc_host.text()}:{self.osc_port.value()} · {osc_state}"
+            f"VRChat: {self.osc_host.text()}:{self.osc_port.value()} · {osc_state}"
         )
+        if "slimevr" in self.inspector_labels:
+            vmc_state = "Sending" if self.slimevr_enabled.isChecked() else "Disabled"
+            self.inspector_labels["slimevr"].setText(
+                f"VMC: {self.slimevr_host.text()}:{self.slimevr_port.value()} · {vmc_state}"
+            )
 
     def _on_camera_connection(self, source: int | str, state: str) -> None:
         self._camera_connection_states[source] = state
         self._refresh_inspector()
 
     def _on_tracking_status(self, message: str) -> None:
-        if "YOLO pose model ready" in message:
+        if "pose model ready" in message.lower():
             self._pose_model_loaded = True
-        elif "Loading YOLO" in message:
+        elif "loading pose model" in message.lower():
             self._pose_model_loaded = False
         self._tracking_monitor_message(message)
         self._refresh_inspector()
@@ -311,7 +320,8 @@ class MainWindow(QMainWindow):
             ("CALIBRATION", "calibration", "No calibration profile loaded"),
             ("TRACKING", "tracking", "Pose model: Not loaded"),
             ("FILTER", "filter", "One-Euro filter: Waiting for pose data"),
-            ("OSC OUTPUT", "osc", "Target: 127.0.0.1:9000 · Disabled"),
+            ("VRCHAT OSC", "osc", "Target: 127.0.0.1:9000 · Disabled"),
+            ("SLIMEVR VMC", "slimevr", "VMC: 127.0.0.1:39540 · Disabled"),
         ]
         for heading, key, initial in sections:
             group, group_layout = make_panel(heading)
@@ -329,6 +339,12 @@ class MainWindow(QMainWindow):
         model_button = QPushButton("Pose Model Manager · Download YOLO")
         model_button.clicked.connect(self._open_pose_model_manager)
         layout.addWidget(model_button)
+        layout.addWidget(muted("TRACKING MODE"))
+        self.tracking_mode = QComboBox()
+        self.tracking_mode.addItem("Multi-camera · calibrated 3D", "multi")
+        self.tracking_mode.addItem("Single-camera · monocular", "single")
+        self.tracking_mode.currentIndexChanged.connect(lambda _index: self._refresh_inspector())
+        layout.addWidget(self.tracking_mode)
         self.start_button = QPushButton("Start Real Tracking")
         self.start_button.setObjectName("Primary")
         self.start_button.setToolTip(
@@ -351,6 +367,16 @@ class MainWindow(QMainWindow):
         self.osc_port.setRange(1,65535)
         self.osc_port.setValue(9000)
         layout.addWidget(self.osc_port)
+        self.slimevr_enabled = QCheckBox("Enable SlimeVR VMC output")
+        self.slimevr_enabled.toggled.connect(self._configure_slimevr)
+        layout.addWidget(self.slimevr_enabled)
+        self.slimevr_host = QLineEdit("127.0.0.1")
+        self.slimevr_host.setPlaceholderText("SlimeVR Server IP")
+        layout.addWidget(self.slimevr_host)
+        self.slimevr_port = QSpinBox()
+        self.slimevr_port.setRange(1, 65535)
+        self.slimevr_port.setValue(39540)
+        layout.addWidget(self.slimevr_port)
         self.relay_enabled = QCheckBox("Enable Roblox / HTTP JSON relay")
         self.relay_enabled.toggled.connect(self._configure_relay)
         layout.addWidget(self.relay_enabled)
@@ -457,6 +483,72 @@ class MainWindow(QMainWindow):
         if self._tracking_monitor_details is not None:
             self._tracking_monitor_details.setPlainText(message)
 
+    def _start_single_camera_pose(self) -> None:
+        available = {}
+        labels = []
+        for key in self._camera_cards:
+            if isinstance(key, int):
+                source = key
+                label = f"USB Camera {key + 1}"
+            else:
+                source = str(key).removeprefix("network:")
+                profile = self._network_by_url.get(source)
+                label = profile.name if profile else str(source)
+            available[label] = source
+            labels.append(label)
+        if not labels:
+            QMessageBox.information(self, "No camera available", "Add or scan for one live camera first.")
+            return
+        selected, ok = QInputDialog.getItem(
+            self, "Choose tracking camera", "Single camera source", labels, 0, False
+        )
+        if not ok:
+            return
+        source = available[selected]
+        try:
+            engine = SingleCameraPoseEngine(estimator=self._build_pose_estimator())
+            self.runtime.osc = OSCStreamer(
+                self.osc_host.text().strip() or "127.0.0.1", self.osc_port.value()
+            )
+            self.runtime.osc.enabled = self.osc_enabled.isChecked()
+            self.slimevr = SlimeVRVMCStreamer(
+                self.slimevr_host.text().strip() or "127.0.0.1", self.slimevr_port.value()
+            )
+            self.slimevr.enabled = self.slimevr_enabled.isChecked()
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, "Tracking output configuration", str(error))
+            return
+        worker = PoseTrackingWorker(engine, self)
+        if source not in self._preview_workers:
+            self._toggle_preview(source)
+        preview_worker = self._preview_workers.get(source)
+        if preview_worker is None:
+            QMessageBox.warning(self, "Camera unavailable", "Could not start the selected camera.")
+            return
+        preview_worker.raw_frame_ready.connect(
+            lambda frame, cid=f"single:{selected}", target=worker: target.submit_frame(cid, frame),
+            Qt.ConnectionType.DirectConnection,
+        )
+        self._show_tracking_monitor()
+        self._tracking_monitor_message(
+            f"Single-camera mode · {selected}. True depth is unavailable from one RGB camera; "
+            "MediaPipe world landmarks are preferred, otherwise a 2.5D approximation is used."
+        )
+        worker.pose_ready.connect(self._on_live_pose)
+        worker.status_changed.connect(self._on_tracking_status)
+        worker.error_occurred.connect(self._live_pose_error)
+        worker.finished.connect(self._live_pose_finished)
+        self._pose_worker = worker
+        self._live_pose_sources = [source]
+        self._tracking_state = "Starting · single camera"
+        self._pose_model_loaded = False
+        self._filter_active = False
+        self._last_live_trackers = {}
+        self._refresh_inspector()
+        self.live_pose_button.setText("Stop Real Tracking")
+        self.session_label.setText("●  TRACKING · SINGLE CAMERA")
+        worker.start()
+
     def _toggle_live_pose(self) -> None:
         if self._pose_worker is not None:
             worker=self._pose_worker
@@ -470,6 +562,9 @@ class MainWindow(QMainWindow):
             self._last_live_trackers = {}
             self._refresh_inspector()
             self._tracking_monitor_message("Tracking stopped by user.")
+            return
+        if self.tracking_mode.currentData() == "single":
+            self._start_single_camera_pose()
             return
         if len(self._camera_cards) < 2:
             QMessageBox.information(
@@ -517,6 +612,10 @@ class MainWindow(QMainWindow):
             from vectra.osc.streamer import OSCStreamer
             self.runtime.osc=OSCStreamer(self.osc_host.text().strip() or "127.0.0.1",self.osc_port.value())
             self.runtime.osc.enabled=self.osc_enabled.isChecked()
+            self.slimevr = SlimeVRVMCStreamer(
+                self.slimevr_host.text().strip() or "127.0.0.1", self.slimevr_port.value()
+            )
+            self.slimevr.enabled = self.slimevr_enabled.isChecked()
         except (ValueError,OSError) as error:
             QMessageBox.warning(self,"OSC configuration",str(error))
             return
@@ -571,7 +670,8 @@ class MainWindow(QMainWindow):
         rejection_counts = result.get("rejection_counts", {})
         thresholds = result.get("tracking_thresholds", {})
         lines = [
-            f"CAMERAS: {len(selected)} detected / 2 required",
+            f"TRACKING QUALITY: {result.get('tracking_quality', 'Calibrated multi-camera reconstruction')}",
+            f"CAMERAS: {len(selected)} detected / {1 if self.tracking_mode.currentData() == 'single' else 2} required",
             f"Selected detector IDs: {selected or 'none'}",
             f"3D COCO joints: {len(reconstructed)} / 17",
             f"Usable FBT trackers: {len(joints)}",
@@ -639,9 +739,10 @@ class MainWindow(QMainWindow):
         )
         self.runtime.recorder.write(filtered, timestamp)
         self.runtime.osc.send_skeleton(filtered, result.get("rotations", {}))
+        self.slimevr.send_skeleton(filtered, result.get("rotations", {}))
         self.runtime.frames += 1
         self.statusBar().showMessage(
-            f"Live YOLO tracking · {len(filtered)} trackers · {len(selected)} cameras"
+            f"Live {self.tracking_mode.currentText()} · {len(filtered)} trackers · {len(selected)} camera(s)"
         )
 
     def _live_pose_error(self,message: str) -> None:
@@ -749,6 +850,16 @@ class MainWindow(QMainWindow):
         self.osc_host.setEnabled(not enabled)
         self.osc_port.setEnabled(not enabled)
 
+    def _configure_slimevr(self, enabled: bool) -> None:
+        self.slimevr.enabled = bool(enabled)
+        self.slimevr_host.setEnabled(not enabled)
+        self.slimevr_port.setEnabled(not enabled)
+        if enabled:
+            self.statusBar().showMessage(
+                "SlimeVR VMC output enabled · ensure SlimeVR Server Settings → VMC → Enable is on"
+            )
+        self._refresh_inspector()
+
     def _configure_relay(self, enabled: bool) -> None:
         try:
             if enabled:
@@ -769,6 +880,7 @@ class MainWindow(QMainWindow):
     def _send_zero(self) -> None:
         try:
             self.runtime.osc.send_zero()
+            self.slimevr.send_zero()
             self.runtime.filters.reset()
             self.statusBar().showMessage("Zero / reset pose packets sent")
         except OSError as error:
