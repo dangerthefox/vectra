@@ -91,3 +91,10 @@ def test_slimevr_disabled_sends_nothing(monkeypatch):
     streamer = SlimeVRVMCStreamer()
     assert streamer.send_skeleton({"hip": [0, 0, 0]}) == 0
     assert sent == []
+
+
+def test_vmc_quaternion_is_normalized_and_identity_at_zero():
+    identity = SlimeVRVMCStreamer._quaternion_from_euler([0.0, 0.0, 0.0])
+    assert identity == [0.0, 0.0, 0.0, 1.0]
+    quaternion = SlimeVRVMCStreamer._quaternion_from_euler([15.0, 25.0, -10.0])
+    assert np.isclose(np.linalg.norm(quaternion), 1.0)
