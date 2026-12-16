@@ -26,6 +26,7 @@ def map_coco_to_fbt(keypoints: dict[str, list[float]], scale: float = 1.0,
         "head": avg("nose", "left_ear", "right_ear"),
         "chest": avg("left_shoulder", "right_shoulder"),
         "hip": avg("left_hip", "right_hip"),
+        "left_shoulder": avg("left_shoulder"), "right_shoulder": avg("right_shoulder"),
         "left_elbow": avg("left_elbow"), "right_elbow": avg("right_elbow"),
         "left_knee": avg("left_knee"), "right_knee": avg("right_knee"),
         "left_foot": avg("left_ankle"), "right_foot": avg("right_ankle"),
@@ -49,8 +50,12 @@ def estimate_tracker_rotations(joints: dict[str, list[float]]) -> dict[str, list
         "right_knee": ("hip", "right_knee"),
         "left_foot": ("left_knee", "left_foot"),
         "right_foot": ("right_knee", "right_foot"),
-        "left_elbow": ("chest", "left_elbow"),
-        "right_elbow": ("chest", "right_elbow"),
+        "left_shoulder": ("chest", "left_shoulder"),
+        "right_shoulder": ("chest", "right_shoulder"),
+        "left_elbow": ("left_shoulder", "left_elbow"),
+        "right_elbow": ("right_shoulder", "right_elbow"),
+        "left_hand": ("left_elbow", "left_hand"),
+        "right_hand": ("right_elbow", "right_hand"),
     }
     rotations = {}
     for tracker, (origin, target) in pairs.items():
