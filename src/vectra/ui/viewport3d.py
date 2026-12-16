@@ -8,11 +8,15 @@ from pyqtgraph.opengl import GLGridItem, GLLinePlotItem, GLScatterPlotItem, GLVi
 
 class GLSkeletonViewport(GLViewWidget):
     """Orbitable 3D skeleton viewer with a floor grid and XYZ axes."""
-    BONES = (("hip","chest"),("chest","head"),("chest","left_elbow"),
-             ("left_elbow","left_hand"),("chest","right_elbow"),
-             ("right_elbow","right_hand"),("hip","left_knee"),
-             ("left_knee","left_foot"),("hip","right_knee"),
-             ("right_knee","right_foot"))
+    BONES = (
+        ("hip", "chest"), ("chest", "head"),
+        ("chest", "left_shoulder"), ("left_shoulder", "left_elbow"),
+        ("left_elbow", "left_hand"),
+        ("chest", "right_shoulder"), ("right_shoulder", "right_elbow"),
+        ("right_elbow", "right_hand"),
+        ("hip", "left_knee"), ("left_knee", "left_foot"),
+        ("hip", "right_knee"), ("right_knee", "right_foot"),
+    )
 
     def __init__(self,parent=None):
         super().__init__(parent)
