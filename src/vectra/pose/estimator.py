@@ -42,6 +42,7 @@ class PoseResult:
     confidence: float
     person_id: int = 0
     bbox: tuple[float,float,float,float] | None = None
+    world_keypoints: np.ndarray | None = None
 
 
 class PoseEstimator:
@@ -127,7 +128,14 @@ class MediaPipePoseEstimator:
         confidence = float(np.mean(keypoints[:, 2]))
         xs, ys = keypoints[:, 0], keypoints[:, 1]
         bbox = (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max()))
-        return [PoseResult(keypoints, confidence, 0, bbox)]
+        world_keypoints = None
+        if result.pose_world_landmarks:
+            world_points = np.array(
+                [[point.x, point.y, point.z] for point in result.pose_world_landmarks.landmark],
+                dtype=np.float64,
+            )
+            world_keypoints = world_points[list(_BLAZEPOSE_TO_COCO17)]
+        return [PoseResult(keypoints, confidence, 0, bbox, world_keypoints)]
 
     def close(self) -> None:
         if self._pose is not None:
