@@ -53,19 +53,24 @@ class SlimeVRVMCStreamer:
         # VMC humanoid bone names. Vectra's available tracker anchors are sent
         # as named bones; missing anatomical joints are intentionally omitted.
         bone_map = {
-            "chest": "Chest", "head": "Head",
-            "left_elbow": "LeftLowerArm", "right_elbow": "RightLowerArm",
-            "left_knee": "LeftLowerLeg", "right_knee": "RightLowerLeg",
-            "left_foot": "LeftFoot", "right_foot": "RightFoot",
+            "chest": ("Chest", "hip"), "head": ("Head", "chest"),
+            "left_elbow": ("LeftLowerArm", "chest"),
+            "right_elbow": ("RightLowerArm", "chest"),
+            "left_knee": ("LeftLowerLeg", "hip"),
+            "right_knee": ("RightLowerLeg", "hip"),
+            "left_foot": ("LeftFoot", "left_knee"),
+            "right_foot": ("RightFoot", "right_knee"),
         }
-        for joint, bone in bone_map.items():
+        for joint, (bone, parent) in bone_map.items():
             position = joints.get(joint)
-            if position is None or len(position) != 3:
+            parent_position = joints.get(parent)
+            if position is None or parent_position is None or len(position) != 3 or len(parent_position) != 3:
                 continue
+            local_position = [float(position[i]) - float(parent_position[i]) for i in range(3)]
             quaternion = self._quaternion_from_euler(rotations.get(joint, [0.0, 0.0, 0.0]))
             self._client.send_message(
                 "/VMC/Ext/Bone/Pos",
-                [bone, *[float(v) for v in position], *quaternion],
+                [bone, *local_position, *quaternion],
             )
             sent += 1
         if sent:
