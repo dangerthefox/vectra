@@ -17,6 +17,7 @@ class PoseTrackingWorker(QThread):
     def __init__(self,engine: MultiCameraPoseEngine,parent=None,interval_ms: int = 33):
         super().__init__(parent)
         self.engine=engine
+        self.minimum_cameras = int(getattr(engine, "minimum_cameras", 2))
         self.interval_ms=max(10,int(interval_ms))
         self._lock=threading.Lock()
         self._frames={}
@@ -36,13 +37,13 @@ class PoseTrackingWorker(QThread):
             self._frame_counts[camera_id]=self._frame_counts.get(camera_id,0)+1
 
     def run(self) -> None:
-        self.status_changed.emit("Loading YOLO pose model…")
+        self.status_changed.emit("Loading pose model…")
         try:
             self.engine.estimator.load()
         except Exception as error:
             self.error_occurred.emit(str(error))
             return
-        self.status_changed.emit("YOLO pose model ready · waiting for camera frames")
+        self.status_changed.emit("Pose model ready · waiting for camera frames")
         processed={}
         last_report=0.0
         while self._running.is_set():
@@ -65,10 +66,10 @@ class PoseTrackingWorker(QThread):
                     f"{ages.get(camera_id, float('inf')):.1f}s ago"
                     for camera_id in sorted(counts)
                 ]
-                if len(frames) < 2:
+                if len(frames) < self.minimum_cameras:
                     self.status_changed.emit(
-                        "Waiting for live frames from 2 calibrated cameras · "
-                        f"fresh={len(frames)}/2 · " +
+                        f"Waiting for live frames from {self.minimum_cameras} camera(s) · "
+                        f"fresh={len(frames)}/{self.minimum_cameras} · " +
                         ("; ".join(camera_states) if camera_states else "No frames received yet")
                     )
                 else:
@@ -76,7 +77,7 @@ class PoseTrackingWorker(QThread):
                         "Camera frames flowing · " + "; ".join(camera_states)
                     )
                 last_report = now
-            if len(frames)>=2 and versions!=processed:
+            if len(frames)>=self.minimum_cameras and versions!=processed:
                 try:
                     result=self.engine.process_frames(frames)
                     result["timestamp"]=time.monotonic()
