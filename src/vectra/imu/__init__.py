@@ -1,4 +1,12 @@
-"""Optional IMU UDP input."""
-from vectra.imu.bridge import IMUFusionBridge
+"""IMU input providers."""
 
-__all__ = ["IMUFusionBridge"]
+from vectra.imu.bridge import IMUFusionBridge
+from vectra.imu.joycon import JoyConDeviceInfo, JoyConIMUReader, JoyConSample, discover_joycons
+
+__all__ = [
+    "IMUFusionBridge",
+    "JoyConDeviceInfo",
+    "JoyConIMUReader",
+    "JoyConSample",
+    "discover_joycons",
+]
