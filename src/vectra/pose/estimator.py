@@ -37,7 +37,7 @@ def coco17_from_blazepose(landmarks: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True, slots=True)
 class PoseResult:
-    """One detected person with COCO-17 pixel keypoints and confidence."""
+    """One detected person with COCO-17 pixel keypoints and optional metric world landmarks."""
     keypoints: np.ndarray
     confidence: float
     person_id: int = 0
