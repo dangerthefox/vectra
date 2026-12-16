@@ -60,6 +60,8 @@ class SlimeVRVMCStreamer:
             "right_knee": ("RightLowerLeg", "hip"),
             "left_foot": ("LeftFoot", "left_knee"),
             "right_foot": ("RightFoot", "right_knee"),
+            "left_hand": ("LeftHand", "left_elbow"),
+            "right_hand": ("RightHand", "right_elbow"),
         }
         for joint, (bone, parent) in bone_map.items():
             position = joints.get(joint)
