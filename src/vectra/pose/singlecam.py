@@ -65,8 +65,10 @@ class SingleCameraPoseEngine:
             top, bottom = float(visible_y.min()), float(visible_y.max())
             pixel_height = max(1.0, bottom - top)
             metres_per_pixel = self.assumed_height_m / pixel_height
-            torso_x = float(np.mean(points[[5, 6, 11, 12], 0]))
-            hip_y = float(np.mean(points[[11, 12], 1]))
+            torso_indices = [index for index in (5, 6, 11, 12) if valid[index]]
+            hip_indices = [index for index in (11, 12) if valid[index]]
+            torso_x = float(np.mean(points[torso_indices, 0])) if torso_indices else float(width * 0.5)
+            hip_y = float(np.mean(points[hip_indices, 1])) if hip_indices else float((top + bottom) * 0.5)
             focal_scale = width / max(1.0, float(height))
             joints_3d = {}
             for i, name in enumerate(COCO_KEYPOINTS):
