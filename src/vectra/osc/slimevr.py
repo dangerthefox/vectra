@@ -24,7 +24,8 @@ class SlimeVRVMCStreamer:
     @staticmethod
     def _quaternion_from_euler(rotation: list[float]) -> list[float]:
         """Convert XYZ Euler degrees to an OSC quaternion [x, y, z, w]."""
-        x, y, z = (math.radians(float(v)) * 0.5 for v in rotation[:3])
+        # Vectra's solver stores rotations as [Z, X, Y] degrees.
+        z, x, y = (math.radians(float(v)) * 0.5 for v in rotation[:3])
         cx, sx = math.cos(x), math.sin(x)
         cy, sy = math.cos(y), math.sin(y)
         cz, sz = math.cos(z), math.sin(z)
