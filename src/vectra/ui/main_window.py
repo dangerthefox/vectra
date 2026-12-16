@@ -1379,6 +1379,8 @@ class MainWindow(QMainWindow):
             self._camera_popouts[source].set_frame(image)
 
     def _popout_camera(self, source: int | str, title: str) -> None:
+        if source not in self._preview_workers:
+            self._toggle_preview(source)
         window = self._camera_popouts.get(source)
         if window is None:
             window = CameraPopoutWindow(title, self)
