@@ -51,6 +51,7 @@ from vectra.pose.estimator import MediaPipePoseEstimator, PoseEstimator
 from vectra.pose.multicam import MultiCameraPoseEngine
 from vectra.pose.singlecam import SingleCameraPoseEngine
 from vectra.osc.slimevr import SlimeVRVMCStreamer
+from vectra.osc.streamer import OSCStreamer
 from vectra.pose.worker import PoseTrackingWorker
 from vectra.ui.viewport3d import create_viewport
 from vectra.ui.popout import CameraPopoutWindow
