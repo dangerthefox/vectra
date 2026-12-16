@@ -45,7 +45,7 @@ class SlimeVRVMCStreamer:
         if root is not None and len(root) == 3:
             self._client.send_message(
                 "/VMC/Ext/Root/Pos",
-                ["VECTRA", *[float(v) for v in root],
+                ["root", *[float(v) for v in root],
                  *self._quaternion_from_euler(rotations.get("hip", [0.0, 0.0, 0.0]))],
             )
             sent += 1
@@ -83,7 +83,7 @@ class SlimeVRVMCStreamer:
     def send_zero(self) -> int:
         if not self.enabled:
             return 0
-        self._client.send_message("/VMC/Ext/Root/Pos", ["VECTRA", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+        self._client.send_message("/VMC/Ext/Root/Pos", ["root", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
         self._client.send_message("/VMC/Ext/T", [1.0])
         self._client.send_message("/VMC/Ext/OK", [1])
         self.packet_count += 3
