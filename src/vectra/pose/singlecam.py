@@ -69,7 +69,6 @@ class SingleCameraPoseEngine:
             hip_indices = [index for index in (11, 12) if valid[index]]
             torso_x = float(np.mean(points[torso_indices, 0])) if torso_indices else float(width * 0.5)
             hip_y = float(np.mean(points[hip_indices, 1])) if hip_indices else float((top + bottom) * 0.5)
-            focal_scale = width / max(1.0, float(height))
             joints_3d = {}
             for i, name in enumerate(COCO_KEYPOINTS):
                 if not valid[i]:
@@ -78,7 +77,7 @@ class SingleCameraPoseEngine:
                 joints_3d[name] = [
                     float((x - torso_x) * metres_per_pixel),
                     float((y - hip_y) * metres_per_pixel),
-                    float(2.0 + 0.0 * focal_scale),
+                    2.0,
                 ]
             quality = "2.5D fallback · depth unavailable from one RGB camera"
 
