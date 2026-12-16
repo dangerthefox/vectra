@@ -58,6 +58,7 @@ from vectra.ui.popout import CameraPopoutWindow
 from vectra.ui.calibration_dialog import CalibrationWizardDialog
 from vectra.ui.extrinsics_dialog import ExtrinsicsWizardDialog
 from vectra.ui.model_manager import PoseModelManagerDialog
+from vectra.ui.joycon_dialog import JoyConDialog
 
 
 def make_panel(title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -340,6 +341,9 @@ class MainWindow(QMainWindow):
         model_button = QPushButton("Pose Model Manager · Download YOLO")
         model_button.clicked.connect(self._open_pose_model_manager)
         layout.addWidget(model_button)
+        joycon_button = QPushButton("Joy-Con IMU Setup")
+        joycon_button.clicked.connect(self._open_joycon_dialog)
+        layout.addWidget(joycon_button)
         layout.addWidget(muted("TRACKING MODE"))
         self.tracking_mode = QComboBox()
         self.tracking_mode.addItem("Multi-camera · calibrated 3D", "multi")
@@ -392,6 +396,10 @@ class MainWindow(QMainWindow):
         zero_button.clicked.connect(self._send_zero)
         layout.addWidget(zero_button)
         return panel
+
+    def _open_joycon_dialog(self) -> None:
+        dialog = JoyConDialog(self)
+        dialog.exec()
 
     def _open_calibration_wizard(self) -> None:
         if not self._camera_cards:
