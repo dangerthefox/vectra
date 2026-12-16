@@ -349,7 +349,7 @@ class MainWindow(QMainWindow):
         self.start_button = QPushButton("Start Real Tracking")
         self.start_button.setObjectName("Primary")
         self.start_button.setToolTip(
-            "Run YOLO pose detection on calibrated live cameras and reconstruct a 3D skeleton."
+            "Run calibrated multi-camera 3D reconstruction or single-camera monocular pose estimation."
         )
         self.start_button.clicked.connect(self._toggle_live_pose)
         self.live_pose_button = self.start_button
@@ -689,7 +689,10 @@ class MainWindow(QMainWindow):
             mean_error = sum(float(value) for value in residuals.values()) / len(residuals)
             lines.append(f"\nAccepted-joint mean reprojection error: {mean_error:.2f}px")
         else:
-            lines.append("\nNo joints passed triangulation.")
+            lines.append(
+                "\nNo pose landmarks were accepted." if self.tracking_mode.currentData() == "single"
+                else "\nNo joints passed triangulation."
+            )
         if rejection_counts:
             lines.append("Reconstruction outcomes: " + " · ".join(
                 f"{reason}={count}" for reason, count in sorted(rejection_counts.items())
@@ -720,9 +723,9 @@ class MainWindow(QMainWindow):
             self._filter_active = False
             self._refresh_inspector()
             self.viewport_status.setText(
-                f"No 3D skeleton yet · {len(selected)} cameras detected · "
-                f"{len(reconstructed)} / 17 joints reconstructed. "
-                "See Live Tracking Monitor for rejection reasons."
+                f"No usable skeleton yet · {len(selected)} camera(s) detected · "
+                f"{len(reconstructed)} / 17 joints available. "
+                "See Live Tracking Monitor for detection details."
             )
             self.statusBar().showMessage(
                 f"No skeleton · {len(selected)} camera detections · "
