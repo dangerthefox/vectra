@@ -195,7 +195,7 @@ class MainWindow(QMainWindow):
             f"VRChat: {self.osc_host.text()}:{self.osc_port.value()} · {osc_state}"
         )
         if "slimevr" in self.inspector_labels:
-            vmc_state = "Sending" if self.slimevr_enabled.isChecked() else "Disabled"
+            vmc_state = "Enabled" if self.slimevr_enabled.isChecked() else "Disabled"
             self.inspector_labels["slimevr"].setText(
                 f"VMC: {self.slimevr_host.text()}:{self.slimevr_port.value()} · {vmc_state}"
             )
