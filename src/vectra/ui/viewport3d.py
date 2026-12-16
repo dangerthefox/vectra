@@ -61,14 +61,14 @@ class GLSkeletonViewport(GLViewWidget):
             low = points.min(axis=0)
             high = points.max(axis=0)
             center = (low + high) / 2.0
+            # The center is the point the camera looks at. Do not also set
+            # the camera position to that same point: that collapses the
+            # view direction to a zero-length vector and can distort the scene.
             self.opts["center"] = QVector3D(
                 float(center[0]), float(center[1]), float(center[2])
             )
             span = float(np.max(high - low))
-            self.setCameraPosition(
-                pos=QVector3D(float(center[0]), float(center[1]), float(center[2])),
-                distance=max(2.0, span * 3.2),
-            )
+            self.setCameraPosition(distance=max(2.0, span * 3.2))
             self._has_framed_skeleton = True
 
 
