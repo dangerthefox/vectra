@@ -119,6 +119,8 @@ class MultiCameraPoseEngine:
         }
         people: dict[str, int] = {}
         camera_report: dict[str, dict] = {}
+        keypoints_2d: dict[str, list[list[float]]] = {}
+        frame_sizes: dict[str, list[int]] = {}
 
         for camera_id, frame in frames.items():
             if camera_id not in self.projections or frame is None:
@@ -147,6 +149,8 @@ class MultiCameraPoseEngine:
                     "Pose model must return 17 COCO joints with x, y, confidence."
                 )
 
+            frame_sizes[camera_id] = [int(frame.shape[1]), int(frame.shape[0])]
+            keypoints_2d[camera_id] = keypoints[:, :3].tolist()
             projection, matrix, distortion = self._camera_projection(camera_id, frame)
             pixels = keypoints[:, :2].reshape(-1, 1, 2)
             corrected = cv2.undistortPoints(
@@ -179,6 +183,8 @@ class MultiCameraPoseEngine:
         fbt = map_coco_to_fbt(joints)
         return {
             "joints_3d": joints,
+            "keypoints_2d": keypoints_2d,
+            "frame_sizes": frame_sizes,
             "fbt": fbt,
             "rotations": estimate_tracker_rotations(fbt),
             "confidence": confidence,
