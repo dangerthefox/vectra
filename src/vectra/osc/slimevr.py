@@ -2,15 +2,34 @@
 from __future__ import annotations
 
 import math
+
 from pythonosc.udp_client import SimpleUDPClient
 
 
 class SlimeVRVMCStreamer:
-    """Send VMC root and humanoid-bone transforms to SlimeVR Server.
+    """Send VMC skeleton data and assignable positional trackers to SlimeVR.
 
-    SlimeVR's VMC input is UDP/OSC. The default input port is 39540; UDP has no
-    connection handshake, so packet counts indicate sends, not server receipt.
+    SlimeVR's VMC receiver accepts /VMC/Ext/Tra/Pos messages and creates
+    generic trackers which can be assigned in the SlimeVR UI. Bone messages
+    carry local rotations; their XYZ values are not independent position
+    trackers, so VECTRA sends body-part anchors separately as tracker messages.
+
+    VMC uses Unity coordinates. VECTRA world positions are converted by
+    negating Z, and quaternions use SlimeVR's VMC conversion (negate Z and W).
+    UDP packet counts indicate sends, not confirmed server receipt.
     """
+
+    TRACKER_NAMES = {
+        "hip": "VECTRA Hip",
+        "chest": "VECTRA Chest",
+        "head": "VECTRA Head",
+        "left_knee": "VECTRA Left Knee",
+        "right_knee": "VECTRA Right Knee",
+        "left_foot": "VECTRA Left Foot",
+        "right_foot": "VECTRA Right Foot",
+        "left_elbow": "VECTRA Left Elbow",
+        "right_elbow": "VECTRA Right Elbow",
+    }
 
     def __init__(self, host: str = "127.0.0.1", port: int = 39540) -> None:
         self.host = str(host).strip() or "127.0.0.1"
@@ -23,8 +42,7 @@ class SlimeVRVMCStreamer:
 
     @staticmethod
     def _quaternion_from_euler(rotation: list[float]) -> list[float]:
-        """Convert XYZ Euler degrees to an OSC quaternion [x, y, z, w]."""
-        # Vectra's solver stores rotations as [Z, X, Y] degrees.
+        """Convert VECTRA Euler degrees [Z, X, Y] to VMC [x, y, z, w]."""
         z, x, y = (math.radians(float(v)) * 0.5 for v in rotation[:3])
         cx, sx = math.cos(x), math.sin(x)
         cy, sy = math.cos(y), math.sin(y)
@@ -36,25 +54,59 @@ class SlimeVRVMCStreamer:
             cx * cy * cz + sx * sy * sz,
         ]
 
-    def send_skeleton(self, joints: dict[str, list[float]],
-                      rotations: dict[str, list[float]] | None = None) -> int:
+    @staticmethod
+    def _vmc_quaternion(quaternion: list[float]) -> list[float]:
+        """Convert [x, y, z, w] to SlimeVR's expected VMC wire convention."""
+        return [float(quaternion[0]), float(quaternion[1]),
+                -float(quaternion[2]), -float(quaternion[3])]
+
+    @staticmethod
+    def _valid_vector(value: list[float] | None) -> bool:
+        return value is not None and len(value) == 3 and all(
+            math.isfinite(float(component)) for component in value
+        )
+
+    def send_skeleton(
+        self,
+        joints: dict[str, list[float]],
+        rotations: dict[str, list[float]] | None = None,
+    ) -> int:
         if not self.enabled or not joints:
             return 0
         rotations = rotations or {}
         sent = 0
+
         root = joints.get("hip")
-        if root is not None and len(root) == 3:
+        if self._valid_vector(root):
+            quaternion = self._vmc_quaternion(
+                self._quaternion_from_euler(rotations.get("hip", [0.0, 0.0, 0.0]))
+            )
             self._client.send_message(
                 "/VMC/Ext/Root/Pos",
-                ["root", *[float(v) for v in root],
-                 *self._quaternion_from_euler(rotations.get("hip", [0.0, 0.0, 0.0]))],
+                ["root", float(root[0]), float(root[1]), -float(root[2]), *quaternion],
             )
             sent += 1
 
-        # VMC humanoid bone names. Vectra's available tracker anchors are sent
-        # as named bones; missing anatomical joints are intentionally omitted.
+        # Publish camera-derived body anchors as independent SlimeVR trackers.
+        # These are the positional sources the user can assign in SlimeVR.
+        for joint, tracker_name in self.TRACKER_NAMES.items():
+            position = joints.get(joint)
+            if not self._valid_vector(position):
+                continue
+            quaternion = self._vmc_quaternion(
+                self._quaternion_from_euler(rotations.get(joint, [0.0, 0.0, 0.0]))
+            )
+            self._client.send_message(
+                "/VMC/Ext/Tra/Pos",
+                [tracker_name, float(position[0]), float(position[1]),
+                 -float(position[2]), *quaternion],
+            )
+            sent += 1
+
+        # Bone messages communicate local rotations for SlimeVR's skeleton.
         bone_map = {
-            "chest": ("Chest", "hip"), "head": ("Head", "chest"),
+            "chest": ("Chest", "hip"),
+            "head": ("Head", "chest"),
             "left_shoulder": ("LeftUpperArm", "chest"),
             "right_shoulder": ("RightUpperArm", "chest"),
             "left_elbow": ("LeftLowerArm", "left_shoulder"),
@@ -69,15 +121,20 @@ class SlimeVRVMCStreamer:
         for joint, (bone, parent) in bone_map.items():
             position = joints.get(joint)
             parent_position = joints.get(parent)
-            if position is None or parent_position is None or len(position) != 3 or len(parent_position) != 3:
+            if not self._valid_vector(position) or not self._valid_vector(parent_position):
                 continue
-            local_position = [float(position[i]) - float(parent_position[i]) for i in range(3)]
-            quaternion = self._quaternion_from_euler(rotations.get(joint, [0.0, 0.0, 0.0]))
+            local_position = [
+                float(position[i]) - float(parent_position[i]) for i in range(3)
+            ]
+            quaternion = self._vmc_quaternion(
+                self._quaternion_from_euler(rotations.get(joint, [0.0, 0.0, 0.0]))
+            )
             self._client.send_message(
                 "/VMC/Ext/Bone/Pos",
                 [bone, *local_position, *quaternion],
             )
             sent += 1
+
         if sent:
             self._client.send_message("/VMC/Ext/T", [1.0])
             self._client.send_message("/VMC/Ext/OK", [1])
@@ -88,7 +145,10 @@ class SlimeVRVMCStreamer:
     def send_zero(self) -> int:
         if not self.enabled:
             return 0
-        self._client.send_message("/VMC/Ext/Root/Pos", ["root", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+        self._client.send_message(
+            "/VMC/Ext/Root/Pos",
+            ["root", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0],
+        )
         self._client.send_message("/VMC/Ext/T", [1.0])
         self._client.send_message("/VMC/Ext/OK", [1])
         self.packet_count += 3
